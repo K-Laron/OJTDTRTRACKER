@@ -255,7 +255,7 @@ export function mount() {
       perm = await Notification.requestPermission();
     }
     if (perm === 'granted') {
-      new Notification('DTR Tracker', { body: 'Notification test successful!', icon: '/favicon.svg' });
+      new Notification('DTR Tracker', { body: 'Notification test successful!', icon: '/icons/timecard-192.png' });
       toast('Test notification sent!', 'success');
     } else {
       toast('Notifications blocked in browser permissions', 'error');

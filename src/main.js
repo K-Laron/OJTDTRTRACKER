@@ -113,7 +113,7 @@ function renderShell() {
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-brand">
           <div class="brand-main">
-            <div class="brand-icon">${ICONS.clock}</div>
+            <img class="brand-icon" src="/icons/timecard-192.png" alt="">
             <div class="brand-text"><h1>DTR Tracker</h1><span>OJT Time Record</span></div>
           </div>
           <button class="sidebar-toggle-btn" id="btn-toggle-sidebar" title="Toggle Sidebar" aria-label="Toggle Sidebar">
@@ -372,14 +372,14 @@ function setupNotifications() {
     if (timeStr === s.clockInReminder && !shown.has('in-' + today)) {
       const { phase } = store.getClockPhase(today);
       if (phase === 0) {
-        new Notification('DTR Tracker', { body: 'Time to clock in.', icon: '/favicon.svg' });
+        new Notification('DTR Tracker', { body: 'Time to clock in.', icon: '/icons/timecard-192.png' });
         shown.add('in-' + today);
       }
     }
     if (timeStr === s.clockOutReminder && !shown.has('out-' + today)) {
       const { phase } = store.getClockPhase(today);
       if (phase > 0 && phase < 4) {
-        new Notification('DTR Tracker', { body: 'Time to clock out.', icon: '/favicon.svg' });
+        new Notification('DTR Tracker', { body: 'Time to clock out.', icon: '/icons/timecard-192.png' });
         shown.add('out-' + today);
       }
     }

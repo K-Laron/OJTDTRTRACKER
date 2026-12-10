@@ -10,7 +10,7 @@ export function render() {
       <div class="auth-bg-animation"></div>
       <div class="auth-card">
         <div class="auth-header">
-          <div class="auth-logo">${ICONS.clock}</div>
+          <img class="auth-logo" src="/icons/timecard-192.png" alt="OJT DTR Tracker">
           <h2>${isLoginMode ? 'Welcome Back' : 'Create Account'}</h2>
           <p>${isLoginMode ? 'Sign in to your records' : 'Join your classmates today'}</p>
         </div>
