@@ -147,10 +147,13 @@ function renderShell() {
   `;
 }
 
+let shellChromeSignature = '';
+
 function ensureShell() {
   if (document.getElementById('app-shell')) return;
   app.innerHTML = renderShell();
   shellBound = false;
+  shellChromeSignature = '';
   bindShellEvents();
 }
 
@@ -187,6 +190,20 @@ function bindShellEvents() {
 function updateShellChrome(activePath) {
   const progress = store.getProgress();
   const theme = store.state.theme;
+
+  // Every relevant notify lands here, including no-op writes. Skip the DOM
+  // writes (the theme toggle innerHTML included) when nothing rendered
+  // would change.
+  const signature = [
+    activePath,
+    store.username || '',
+    theme,
+    progress.toFixed(1),
+    store.getTotalHours().toFixed(1),
+    store.getRequiredHours(),
+  ].join('|');
+  if (signature === shellChromeSignature) return;
+  shellChromeSignature = signature;
 
   document.querySelectorAll('[data-nav-path]').forEach(el => {
     el.classList.toggle('active', el.dataset.navPath === activePath);
@@ -432,10 +449,22 @@ scheduleIdle(() => {
   Object.keys(routeLoaders).forEach(path => {
     loadPageModule(path).catch(() => {});
   });
+}, { timeout: 2500 });
+
+// The export worker chunk (jsPDF/XLSX, ~690 KB built) is not warmed at
+// idle on every session. Warm it on first hover/focus intent over an
+// export button instead; the export path creates it lazily regardless.
+let exportWorkerWarmed = false;
+function warmExportWorkerOnIntent(event) {
+  if (exportWorkerWarmed) return;
+  if (!event.target?.closest?.('#btn-export-pdf, #btn-export-excel')) return;
+  exportWorkerWarmed = true;
   import('./lib/export-worker-client.js')
     .then(module => module.warmExportWorker())
     .catch(() => {});
-}, { timeout: 2500 });
+}
+document.addEventListener('pointerover', warmExportWorkerOnIntent);
+document.addEventListener('focusin', warmExportWorkerOnIntent);
 
 window.addEventListener('offline', () => {
   let banner = document.getElementById('offline-banner');

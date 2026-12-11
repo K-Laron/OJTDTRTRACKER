@@ -427,20 +427,24 @@ function renderTableSection() {
       <th>Select</th><th>Date</th><th>Day</th><th>Status</th><th>AM In</th><th>AM Out</th><th>PM In</th><th>PM Out</th>
       <th>Hours</th><th>OT</th><th>Late</th><th>Actions</th>
     </tr></thead><tbody>
-      ${items.map(entry => `<tr>
+      ${items.map(entry => {
+        const status = store.getEntryStatus(entry);
+        const isPresent = status === 'present';
+        return `<tr>
         <td><input type="checkbox" class="row-select" data-date="${entry.date}" ${selectedDates.has(entry.date) ? 'checked' : ''}></td>
         <td>${fmtDate(entry.date)}</td><td>${getDayName(entry.date)}</td>
-        <td>${store.formatStatusLabel(store.getEntryStatus(entry))}</td>
+        <td>${store.formatStatusLabel(status)}</td>
         <td class="font-mono">${fmtTimeStr(entry.amTimeIn)}</td><td class="font-mono">${fmtTimeStr(entry.amTimeOut)}</td>
         <td class="font-mono">${fmtTimeStr(entry.pmTimeIn)}</td><td class="font-mono">${fmtTimeStr(entry.pmTimeOut)}</td>
-        <td class="font-mono">${store.getEntryStatus(entry) === 'present' && (entry.amTimeOut || entry.pmTimeOut) ? fmtHours(entry.hoursRendered) : '--'}</td>
-        <td class="font-mono">${store.getEntryStatus(entry) === 'present' && entry.overtimeHours > 0 ? formatOvertimeDuration(entry.overtimeHours) : '--'}</td>
-        <td class="font-mono">${store.getEntryStatus(entry) === 'present' && entry.lateMinutes > 0 ? fmtMinutes(entry.lateMinutes) : '--'}</td>
+        <td class="font-mono">${isPresent && (entry.amTimeOut || entry.pmTimeOut) ? fmtHours(entry.hoursRendered) : '--'}</td>
+        <td class="font-mono">${isPresent && entry.overtimeHours > 0 ? formatOvertimeDuration(entry.overtimeHours) : '--'}</td>
+        <td class="font-mono">${isPresent && entry.lateMinutes > 0 ? fmtMinutes(entry.lateMinutes) : '--'}</td>
         <td><div class="table-actions">
           <button class="btn-icon btn-edit" data-id="${entry.id}" title="Edit">${ICONS.edit}</button>
           <button class="btn-icon btn-delete" data-id="${entry.id}" title="Delete">${ICONS.trash}</button>
         </div></td>
-      </tr>`).join('')}
+      </tr>`;
+      }).join('')}
     </tbody></table></div>
     <div class="mt-4 text-muted" style="font-size:0.85rem">Showing ${start}-${end} of ${total} entries</div>
     <div class="page-actions no-print" style="margin-top:12px; justify-content:flex-end">

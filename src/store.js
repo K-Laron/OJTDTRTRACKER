@@ -92,6 +92,20 @@ function isWeekday(dateString) {
   return isScheduledWorkday(dateString);
 }
 
+// Entry and holiday documents are flat JSON scalars from the server, so a
+// shallow field comparison is enough to tell a real change from an echo
+// of data already in state.
+function shallowEqualDocuments(a, b) {
+  if (a === b) return true;
+  const aKeys = Object.keys(a || {});
+  const bKeys = Object.keys(b || {});
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (a[key] !== b[key]) return false;
+  }
+  return true;
+}
+
 class Store {
   constructor() {
     this.state = structuredClone(DEFAULT_STATE);
@@ -136,6 +150,8 @@ class Store {
     this._loadedFromCache = false;
     this.syncInFlight = null;
     this.syncQueued = new Set();
+    this._pendingDelta = null;
+    this._deltaTimer = null;
     this.syncedHolidayYears = new Set();
     this.holidaySyncStartDate = null;
     this.userId = localStorage.getItem('dtr_user_id') || null;
@@ -378,50 +394,101 @@ class Store {
   // deletedHolidays, config} from another tab's mutation) without any
   // refetch. Deltas arriving mid-hydration fall back to a full refresh in
   // the SSE handler, since init would otherwise discard partial state.
+  //
+  // One pass over by-date/by-id maps instead of an upsertEntryForDate copy
+  // per entry, and no cache invalidation, persist, or notify when every
+  // incoming document already matches state. A batch mutation in another
+  // tab arrives as one delta per entry; the SSE handler coalesces the
+  // burst into a single call here.
   _applyDelta(changes) {
     if (!changes || typeof changes !== 'object') return;
     const changed = new Set();
 
-    if (Array.isArray(changes.entries) && changes.entries.length) {
-      let entries = this.state.entries;
-      for (const entry of changes.entries) {
-        if (entry && entry.date) entries = upsertEntryForDate(entries, entry);
+    const incomingEntries = Array.isArray(changes.entries) ? changes.entries.filter(entry => entry?.date) : [];
+    const deletedEntryIds = Array.isArray(changes.deletedEntries) ? changes.deletedEntries : [];
+    if (incomingEntries.length || deletedEntryIds.length) {
+      const byDate = new Map();
+      const dateById = new Map();
+      for (const entry of this.state.entries) {
+        if (!entry?.date) continue;
+        byDate.set(entry.date, entry);
+        if (entry.id) dateById.set(entry.id, entry.date);
       }
-      this.state.entries = entries;
-      changed.add('entries');
-    }
-    if (Array.isArray(changes.deletedEntries) && changes.deletedEntries.length) {
-      const ids = new Set(changes.deletedEntries);
-      this.state.entries = this.state.entries.filter(entry => !ids.has(entry.id));
-      changed.add('entries');
-    }
-    if (Array.isArray(changes.holidays) && changes.holidays.length) {
-      const holidays = [...this.state.holidays];
-      for (const holiday of changes.holidays) {
-        if (!holiday?.date) continue;
-        const index = holidays.findIndex(item => item.date === holiday.date);
-        if (index === -1) holidays.push(holiday);
-        else holidays[index] = holiday;
+      let entriesChanged = false;
+      for (const entry of incomingEntries) {
+        const existing = byDate.get(entry.date);
+        if (existing && shallowEqualDocuments(existing, entry)) continue;
+        if (existing?.id && existing.id !== entry.id) dateById.delete(existing.id);
+        if (entry.id) {
+          const previousDate = dateById.get(entry.id);
+          if (previousDate && previousDate !== entry.date && byDate.get(previousDate)?.id === entry.id) {
+            byDate.delete(previousDate);
+          }
+          dateById.set(entry.id, entry.date);
+        }
+        byDate.set(entry.date, entry);
+        entriesChanged = true;
       }
-      this.state.holidays = holidays;
-      this.syncedHolidayYears = new Set(holidays
-        .map(holiday => Number.parseInt(String(holiday?.date || '').slice(0, 4), 10))
-        .filter(year => Number.isInteger(year)));
-      changed.add('holidays');
+      for (const id of deletedEntryIds) {
+        const date = dateById.get(id);
+        if (date && byDate.get(date)?.id === id) {
+          byDate.delete(date);
+          entriesChanged = true;
+        }
+        dateById.delete(id);
+      }
+      if (entriesChanged) {
+        this.state.entries = [...byDate.values()];
+        changed.add('entries');
+      }
     }
-    if (Array.isArray(changes.deletedHolidays) && changes.deletedHolidays.length) {
-      const dates = new Set(changes.deletedHolidays);
-      this.state.holidays = this.state.holidays.filter(holiday => !dates.has(holiday.date));
-      changed.add('holidays');
+
+    const incomingHolidays = Array.isArray(changes.holidays) ? changes.holidays.filter(holiday => holiday?.date) : [];
+    const deletedHolidayDates = Array.isArray(changes.deletedHolidays) ? changes.deletedHolidays : [];
+    if (incomingHolidays.length || deletedHolidayDates.length) {
+      const byDate = new Map(this.state.holidays.filter(holiday => holiday?.date).map(holiday => [holiday.date, holiday]));
+      let holidaysChanged = false;
+      for (const holiday of incomingHolidays) {
+        const existing = byDate.get(holiday.date);
+        if (existing && shallowEqualDocuments(existing, holiday)) continue;
+        byDate.set(holiday.date, holiday);
+        holidaysChanged = true;
+      }
+      for (const date of deletedHolidayDates) {
+        if (byDate.delete(date)) holidaysChanged = true;
+      }
+      if (holidaysChanged) {
+        this.state.holidays = [...byDate.values()];
+        this.syncedHolidayYears = new Set(this.state.holidays
+          .map(holiday => Number.parseInt(String(holiday?.date || '').slice(0, 4), 10))
+          .filter(year => Number.isInteger(year)));
+        changed.add('holidays');
+      }
     }
 
     if (changed.size) {
       const marked = this._markResourcesChanged([...changed]);
       this._notify({ resources: marked });
     }
-    if (changes.config) {
+    if (changes.config && !this._configMatches(changes.config)) {
       this._applyServerState(this.state.entries, this.state.holidays, changes.config, ['config']);
     }
+  }
+
+  _configMatches(config) {
+    const current = JSON.stringify({
+      profile: this.state.profile,
+      settings: this.state.settings,
+      theme: this.state.theme,
+      signOffs: this.state.signOffs || {},
+    });
+    const incoming = JSON.stringify({
+      profile: { ...DEFAULT_STATE.profile, ...(config.profile || {}) },
+      settings: { ...DEFAULT_STATE.settings, ...(config.settings || {}) },
+      theme: config.theme || 'dark',
+      signOffs: config.signOffs || {},
+    });
+    return current === incoming;
   }
 
   async _refreshFromServer() {
@@ -465,22 +532,46 @@ class Store {
     if (!this.userId || !this.authToken || this.evtSource) return;
     const syncQuery = new URLSearchParams({ userId: this.userId, authToken: this.authToken });
     this.evtSource = new EventSource(`${API_BASE}/sync?${syncQuery}`);
-    this.evtSource.onmessage = async (e) => {
-      const data = JSON.parse(e.data);
-      if (data.type === 'update') {
-        if (this._consumeLocalSyncSkip()) {
-          return;
-        }
-        const resources = Array.isArray(data.resources) && data.resources.length
-          ? data.resources
-          : ['entries', 'holidays', 'config'];
-        // Delta payloads apply locally with zero requests. During hydration
-        // init may discard state, so fall back to a full refresh there.
-        if (data.changes && !this.isHydrating) {
-          this._applyDelta(data.changes);
-          return;
-        }
+    this.evtSource.onmessage = (e) => {
+      let data;
+      try {
+        data = JSON.parse(e.data);
+      } catch {
+        return;
+      }
+      if (data.type !== 'update') return;
+      if (this._consumeLocalSyncSkip()) {
+        return;
+      }
+      const resources = Array.isArray(data.resources) && data.resources.length
+        ? data.resources
+        : ['entries', 'holidays', 'config'];
+      // Delta payloads apply locally with zero requests. During hydration
+      // init may discard state, so fall back to a full refresh there.
+      if (!data.changes || this.isHydrating) {
         this._scheduleServerRefresh(resources);
+        return;
+      }
+      // A batch mutation in another tab sends one SSE message per entry.
+      // Hold the burst briefly and apply it as one delta (last write per
+      // document wins, config from the newest message) instead of paying
+      // cache invalidation and a notify per message.
+      if (!this._pendingDelta) {
+        this._pendingDelta = { entries: [], deletedEntries: [], holidays: [], deletedHolidays: [], config: null };
+      }
+      const pending = this._pendingDelta;
+      if (Array.isArray(data.changes.entries)) pending.entries.push(...data.changes.entries);
+      if (Array.isArray(data.changes.deletedEntries)) pending.deletedEntries.push(...data.changes.deletedEntries);
+      if (Array.isArray(data.changes.holidays)) pending.holidays.push(...data.changes.holidays);
+      if (Array.isArray(data.changes.deletedHolidays)) pending.deletedHolidays.push(...data.changes.deletedHolidays);
+      if (data.changes.config) pending.config = data.changes.config;
+      if (!this._deltaTimer) {
+        this._deltaTimer = setTimeout(() => {
+          this._deltaTimer = null;
+          const merged = this._pendingDelta;
+          this._pendingDelta = null;
+          if (merged && this.userId && this.authToken) this._applyDelta(merged);
+        }, 50);
       }
     };
   }

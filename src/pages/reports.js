@@ -1,4 +1,5 @@
 import { store } from '../store.js';
+import { request as apiRequest } from '../api/client.js';
 import { closeModal, fmtDate, fmtHours, fmtMinutes, fmtTimeStr, MONTHS, openModal, toast, ICONS, requestRender } from '../utils.js';
 
 let activeTab = 'overview';
@@ -198,6 +199,8 @@ function renderActivity() {
 function getAuditDetails(event) {
   if (event.after?.date) return event.after.date;
   if (event.before?.date) return event.before.date;
+  if (event.after?.deferred) return `${event.after.entriesCount} entries / ${event.after.holidaysCount} holidays`;
+  if (event.before?.deferred) return `${event.before.entriesCount} entries / ${event.before.holidaysCount} holidays`;
   if (Array.isArray(event.after?.entries)) return `${event.after.entries.length} entries / ${event.after.holidays.length} holidays`;
   if (Array.isArray(event.before?.entries)) return `${event.before.entries.length} entries / ${event.before.holidays.length} holidays`;
   if (event.after?.profile || event.before?.profile) return event.after?.profile?.name || event.before?.profile?.name || 'Config change';
@@ -329,6 +332,19 @@ function renderAuditPreview(event) {
   `;
 }
 
+// List events carry deferred summaries for import-sized snapshots. Fetch
+// the full event by id only when a row is opened or restored, and cache it
+// back into the list so repeat opens do not refetch.
+async function loadFullAuditEvent(event) {
+  if (!event?._id || (!event.before?.deferred && !event.after?.deferred)) return event;
+  const full = await apiRequest(`/audit/${event._id}`, {
+    headers: store.getAuthHeaders(),
+  }, { on401: () => store.logout() });
+  const index = auditEvents.indexOf(event);
+  if (index !== -1) auditEvents[index] = full;
+  return full;
+}
+
 async function loadAuditEvents() {
   auditLoading = true;
   auditLoaded = false;
@@ -380,9 +396,15 @@ export function mount() {
     loadAuditEvents();
   }
   document.querySelectorAll('.btn-audit-view').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const event = auditEvents[Number(btn.dataset.index)];
+    btn.addEventListener('click', async () => {
+      let event = auditEvents[Number(btn.dataset.index)];
       if (!event) return;
+      try {
+        event = await loadFullAuditEvent(event);
+      } catch (err) {
+        toast(err.message || 'Failed to load activity details', 'error');
+        return;
+      }
       openModal(renderAuditPreview(event));
       document.querySelector('.modal-close-btn')?.addEventListener('click', closeModal);
       document.querySelector('.modal-cancel-btn')?.addEventListener('click', closeModal);
@@ -412,9 +434,9 @@ export function mount() {
   });
   document.querySelectorAll('.btn-audit-restore').forEach(btn => {
     btn.addEventListener('click', async () => {
-      const event = auditEvents[Number(btn.dataset.index)];
-      if (!event) return;
+      if (!auditEvents[Number(btn.dataset.index)]) return;
       try {
+        const event = await loadFullAuditEvent(auditEvents[Number(btn.dataset.index)]);
         await restoreAuditVersion(event, getQuickRestoreVersion(event));
         auditLoaded = false;
         toast('Snapshot restored from activity log', 'success');
