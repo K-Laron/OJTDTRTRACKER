@@ -2,8 +2,8 @@ import mongoose from 'mongoose';
 
 const userSchema = new mongoose.Schema({
   username: { type: String, required: true, unique: true },
-  // Stored as scrypt hash for new accounts; legacy plain-text rows are
-  // upgraded on next successful login (see services/auth.service.js).
+  // Always a scrypt hash. Any legacy plain-text rows must be hashed with
+  // scripts/migrate-legacy-passwords.mjs before those users can sign in.
   password: { type: String, required: true },
   // Sessions carry a bearer token; only its sha256 is stored so a database
   // read cannot replay a live session.

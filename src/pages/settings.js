@@ -1,5 +1,5 @@
 import { store } from '../store.js';
-import { toast, confirmDialog, openModal, closeModal, fmtDate, getCurrentDate, ICONS } from '../utils.js';
+import { toast, confirmDialog, openModal, closeModal, fmtDate, getCurrentDate, ICONS, escapeHtml, escapeAttr } from '../utils.js';
 import { buildJsonExportFilename } from '../lib/export-filenames.js';
 import { switchThemeWithTransition } from '../lib/theme-transition.js';
 
@@ -16,17 +16,17 @@ function renderImportPreview(summary) {
         <div class="detail-row"><span class="detail-label">Incoming Entries</span><span class="detail-value">${summary.incoming.entries}</span></div>
         <div class="detail-row"><span class="detail-label">Current Holidays</span><span class="detail-value">${summary.current.holidays}</span></div>
         <div class="detail-row"><span class="detail-label">Incoming Holidays</span><span class="detail-value">${summary.incoming.holidays}</span></div>
-        <div class="detail-row"><span class="detail-label">Current Profile</span><span class="detail-value">${summary.current.profileName || '--'}</span></div>
-        <div class="detail-row"><span class="detail-label">Incoming Profile</span><span class="detail-value">${summary.incoming.profileName || '--'}</span></div>
-        <div class="detail-row"><span class="detail-label">Current Theme</span><span class="detail-value">${summary.current.theme}</span></div>
-        <div class="detail-row"><span class="detail-label">Incoming Theme</span><span class="detail-value">${summary.incoming.theme}</span></div>
+        <div class="detail-row"><span class="detail-label">Current Profile</span><span class="detail-value">${escapeHtml(summary.current.profileName || '--')}</span></div>
+        <div class="detail-row"><span class="detail-label">Incoming Profile</span><span class="detail-value">${escapeHtml(summary.incoming.profileName || '--')}</span></div>
+        <div class="detail-row"><span class="detail-label">Current Theme</span><span class="detail-value">${escapeHtml(summary.current.theme)}</span></div>
+        <div class="detail-row"><span class="detail-label">Incoming Theme</span><span class="detail-value">${escapeHtml(summary.incoming.theme)}</span></div>
         <div class="detail-row"><span class="detail-label">Date Range</span><span class="detail-value">${summary.incoming.startDate ? `${fmtDate(summary.incoming.startDate)} to ${fmtDate(summary.incoming.endDate)}` : 'No entries'}</span></div>
       </div>
       <div class="progress-details" style="margin-top:16px">
         <div class="detail-row"><span class="detail-label">Entries Added / Changed / Removed</span><span class="detail-value">${diff.entriesAdded || 0} / ${diff.entriesChanged || 0} / ${diff.entriesRemoved || 0}</span></div>
         <div class="detail-row"><span class="detail-label">Holidays Added / Changed / Removed</span><span class="detail-value">${diff.holidaysAdded || 0} / ${diff.holidaysChanged || 0} / ${diff.holidaysRemoved || 0}</span></div>
-        <div class="detail-row"><span class="detail-label">Profile Fields Changed</span><span class="detail-value">${diff.changedProfileFields?.length ? diff.changedProfileFields.join(', ') : 'None'}</span></div>
-        <div class="detail-row"><span class="detail-label">Settings Changed</span><span class="detail-value">${diff.changedSettingFields?.length ? diff.changedSettingFields.join(', ') : 'None'}</span></div>
+        <div class="detail-row"><span class="detail-label">Profile Fields Changed</span><span class="detail-value">${escapeHtml(diff.changedProfileFields?.length ? diff.changedProfileFields.join(', ') : 'None')}</span></div>
+        <div class="detail-row"><span class="detail-label">Settings Changed</span><span class="detail-value">${escapeHtml(diff.changedSettingFields?.length ? diff.changedSettingFields.join(', ') : 'None')}</span></div>
       </div>
       <p class="text-muted" style="margin-top:16px">Importing will replace your current entries, holidays, and settings.</p>
     </div>
@@ -49,16 +49,16 @@ export function render() {
     <div class="card mb-6">
       <div class="card-header"><h3>Profile Information</h3></div>
       <div class="form-row">
-        <div class="form-group"><label>Full Name</label><input type="text" id="set-name" value="${p.name}" placeholder="Your full name"></div>
-        <div class="form-group"><label>Position</label><input type="text" id="set-position" value="${p.position}" placeholder="OJT Trainee"></div>
+        <div class="form-group"><label>Full Name</label><input type="text" id="set-name" value="${escapeAttr(p.name)}" placeholder="Your full name"></div>
+        <div class="form-group"><label>Position</label><input type="text" id="set-position" value="${escapeAttr(p.position)}" placeholder="OJT Trainee"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Department</label><input type="text" id="set-dept" value="${p.department}" placeholder="Department/Office"></div>
-        <div class="form-group"><label>School</label><input type="text" id="set-school" value="${p.school}" placeholder="School/University"></div>
+        <div class="form-group"><label>Department</label><input type="text" id="set-dept" value="${escapeAttr(p.department)}" placeholder="Department/Office"></div>
+        <div class="form-group"><label>School</label><input type="text" id="set-school" value="${escapeAttr(p.school)}" placeholder="School/University"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Supervisor</label><input type="text" id="set-supervisor" value="${p.supervisor}" placeholder="Supervisor's name"></div>
-        <div class="form-group"><label>Start Date</label><input type="date" id="set-start" value="${p.startDate}"></div>
+        <div class="form-group"><label>Supervisor</label><input type="text" id="set-supervisor" value="${escapeAttr(p.supervisor)}" placeholder="Supervisor's name"></div>
+        <div class="form-group"><label>Start Date</label><input type="date" id="set-start" value="${escapeAttr(p.startDate)}"></div>
       </div>
       <div class="mt-4"><button class="btn btn-primary" id="btn-save-profile">${ICONS.check} Save Profile</button></div>
     </div>
@@ -67,13 +67,13 @@ export function render() {
     <div class="card mb-6">
       <div class="card-header"><h3>OJT Settings</h3></div>
       <div class="form-row-3">
-        <div class="form-group"><label>Required Hours</label><input type="number" id="set-hours" value="${s.requiredHours}" min="1"></div>
-        <div class="form-group"><label>Weekly Target (hours)</label><input type="number" id="set-weekly" value="${s.weeklyTarget}" min="1" max="80"></div>
-        <div class="form-group"><label>Break Duration (min)</label><input type="number" id="set-break" value="${s.breakDuration}" min="0" max="120"></div>
+        <div class="form-group"><label>Required Hours</label><input type="number" id="set-hours" value="${escapeAttr(s.requiredHours)}" min="1"></div>
+        <div class="form-group"><label>Weekly Target (hours)</label><input type="number" id="set-weekly" value="${escapeAttr(s.weeklyTarget)}" min="1" max="80"></div>
+        <div class="form-group"><label>Break Duration (min)</label><input type="number" id="set-break" value="${escapeAttr(s.breakDuration)}" min="0" max="120"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Expected Time In</label><input type="time" id="set-timein" value="${s.expectedTimeIn}"></div>
-        <div class="form-group"><label>Expected Time Out</label><input type="time" id="set-timeout" value="${s.expectedTimeOut}"></div>
+        <div class="form-group"><label>Expected Time In</label><input type="time" id="set-timein" value="${escapeAttr(s.expectedTimeIn)}"></div>
+        <div class="form-group"><label>Expected Time Out</label><input type="time" id="set-timeout" value="${escapeAttr(s.expectedTimeOut)}"></div>
       </div>
       <div class="form-group mt-4"><label>Time Format Display</label>
         <div class="form-row">
@@ -104,8 +104,8 @@ export function render() {
         </label>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Clock-In Reminder</label><input type="time" id="set-notif-in" value="${s.clockInReminder}" ${!s.notificationsEnabled ? 'disabled' : ''}></div>
-        <div class="form-group"><label>Clock-Out Reminder</label><input type="time" id="set-notif-out" value="${s.clockOutReminder}" ${!s.notificationsEnabled ? 'disabled' : ''}></div>
+        <div class="form-group"><label>Clock-In Reminder</label><input type="time" id="set-notif-in" value="${escapeAttr(s.clockInReminder)}" ${!s.notificationsEnabled ? 'disabled' : ''}></div>
+        <div class="form-group"><label>Clock-Out Reminder</label><input type="time" id="set-notif-out" value="${escapeAttr(s.clockOutReminder)}" ${!s.notificationsEnabled ? 'disabled' : ''}></div>
       </div>
       <div class="mt-4 flex gap-3" style="flex-wrap:wrap">
         <button class="btn btn-primary" id="btn-save-notif">${ICONS.check} Save Notification Settings</button>
@@ -132,7 +132,7 @@ export function render() {
       <div class="card-header"><h3>Account & Security</h3></div>
       <div class="form-group mb-4">
         <label>Logged-in Account</label>
-        <input type="text" value="${store.username || 'User'}" disabled style="opacity:0.75">
+        <input type="text" value="${escapeAttr(store.username || 'User')}" disabled style="opacity:0.75">
       </div>
       <div class="form-group mb-3">
         <label>Current Password</label>
@@ -317,6 +317,13 @@ export function mount() {
   });
   document.getElementById('btn-import-data')?.addEventListener('change', e => {
     const file = e.target.files[0]; if (!file) return;
+    // Match the server 5 MB JSON limit before reading the whole file
+    // into memory and parsing it on the main thread.
+    if (file.size > 5 * 1024 * 1024) {
+      toast('Import file is too large (max 5 MB)', 'error');
+      e.target.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = async () => {
       try {

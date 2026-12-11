@@ -138,7 +138,23 @@ export function requestRender() {
   document.dispatchEvent(new CustomEvent('app:rerender'));
 }
 
+// --- HTML escaping ---
+// All user-controlled text must pass through one of these before it enters
+// an innerHTML template. escapeHtml covers element content;
+// escapeAttr also covers double-quoted attribute values.
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+export function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => HTML_ESCAPES[ch]);
+}
+
+export function escapeAttr(value) {
+  return escapeHtml(value);
+}
+
 // --- Modal ---
+// `html` is trusted markup built by page code. Interpolate user data only
+// through escapeHtml/escapeAttr above.
 export function openModal(html) {
   closeModal();
   const overlay = document.createElement('div');
@@ -168,7 +184,7 @@ export function confirmDialog(msg) {
   return new Promise(resolve => {
     const overlay = openModal(`
       <div class="modal-header"><h3>Confirm</h3></div>
-      <div class="modal-body"><p>${msg}</p></div>
+      <div class="modal-body"><p>${escapeHtml(msg)}</p></div>
       <div class="modal-footer">
         <button class="btn btn-ghost" id="confirm-no">Cancel</button>
         <button class="btn btn-danger" id="confirm-yes">Confirm</button>

@@ -1,5 +1,5 @@
-import jsPDF from 'jspdf';
-import 'jspdf-autotable';
+import { jsPDF } from 'jspdf';
+import { autoTable } from 'jspdf-autotable';
 
 // Pure PDF rendering from a prebuilt sheet model. No store/DOM imports so
 // this module can run inside a Web Worker (see export-worker.js).
@@ -54,7 +54,7 @@ export function buildDTRPdfBlob({ sheet, profile, signOff = null }) {
 
   const remarksWidth = pageWidth - (MARGIN * 2) - COLUMN_WIDTHS.reduce((sum, width) => sum + width, 0);
 
-  doc.autoTable({
+  autoTable(doc, {
     startY: y0 + 16,
     margin: { top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN },
     head: [HEADERS],
@@ -97,10 +97,10 @@ export function buildDTRPdfBlob({ sheet, profile, signOff = null }) {
   const supName = signOff?.supervisor || profile.supervisor || '_______________';
   doc.text(supName, pageWidth - MARGIN - 30, sigY + 4, { align: 'center' });
   doc.setFontSize(6.5);
-  doc.text('Verified By (Supervisor)', pageWidth - MARGIN - 30, sigY + 8, { align: 'center' });
+  doc.text('Supervisor (as recorded by trainee)', pageWidth - MARGIN - 30, sigY + 8, { align: 'center' });
   if (signOff) {
     doc.setFontSize(6);
-    doc.text(`Verified: ${new Date(signOff.signedAt).toLocaleDateString()}`, pageWidth - MARGIN - 30, sigY + 11, { align: 'center' });
+    doc.text(`Signed off: ${new Date(signOff.signedAt).toLocaleDateString()}`, pageWidth - MARGIN - 30, sigY + 11, { align: 'center' });
   }
 
   return doc.output('blob');

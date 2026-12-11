@@ -152,12 +152,18 @@ export async function deleteEntry(userId, id, body = {}) {
   }
 
   await Entry.deleteOne({ _id: currentObject._id });
-  auditQuietly({
-    userId,
-    entity: 'entry',
-    action: force && conflicted ? 'force-delete' : 'delete',
-    before: cleanEntryForAudit(currentObject),
-  });
+  // Destructive actions wait for their audit record. A lost delete entry
+  // is exactly the record needed to reconstruct what happened.
+  try {
+    await writeAuditEvent({
+      userId,
+      entity: 'entry',
+      action: force && conflicted ? 'force-delete' : 'delete',
+      before: cleanEntryForAudit(currentObject),
+    });
+  } catch (err) {
+    console.error('Audit write failed:', err);
+  }
   notifyClients(userId, ['entries'], { deletedEntries: [id] });
   return { status: 200, body: { success: true } };
 }

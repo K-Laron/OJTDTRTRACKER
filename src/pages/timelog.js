@@ -18,6 +18,8 @@ import {
   formatOvertimeDuration,
   ICONS,
   fmtTimeStr,
+  escapeHtml,
+  escapeAttr,
 } from '../utils.js';
 
 const PAGE_SIZE = 50;
@@ -67,7 +69,7 @@ function entryForm(entry = null) {
           <option value="absent" ${status === 'absent' ? 'selected' : ''}>Absent</option>
         </select>
       </div>
-      <div class="form-group"><label>Date</label><input type="date" id="entry-date" value="${entry?.date || getCurrentDate()}"></div>
+      <div class="form-group"><label>Date</label><input type="date" id="entry-date" value="${escapeAttr(entry?.date || getCurrentDate())}"></div>
       <div style="display:flex;gap:16px;align-items:center;margin:16px 0 8px"><span style="font-weight:700;font-size:0.9rem;color:var(--primary)">Morning (AM)</span><hr style="flex:1;border:none;border-top:1px solid var(--border)"></div>
       <div class="form-row">
         <div class="form-group"><label>AM Time In</label><input type="time" id="entry-am-in" value="${defAmIn}"></div>
@@ -79,10 +81,10 @@ function entryForm(entry = null) {
         <div class="form-group"><label>PM Time Out</label><input type="time" id="entry-pm-out" value="${defPmOut}"></div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Remarks</label><input type="text" id="entry-remarks" value="${entry?.remarks || ''}" placeholder="Optional"></div>
+        <div class="form-group"><label>Remarks</label><input type="text" id="entry-remarks" value="${escapeAttr(entry?.remarks || '')}" placeholder="Optional"></div>
       </div>
       <div class="entry-derived-preview" id="entry-derived-preview"></div>
-      <div class="form-group"><label>Activities / Tasks Done</label><textarea id="entry-activities" placeholder="What did you work on today?">${entry?.activities || ''}</textarea></div>
+      <div class="form-group"><label>Activities / Tasks Done</label><textarea id="entry-activities" placeholder="What did you work on today?">${escapeHtml(entry?.activities || '')}</textarea></div>
     </div>
     <div class="modal-footer"><button class="btn btn-ghost modal-cancel-btn">Cancel</button><button class="btn btn-primary" id="entry-save">${isEdit ? 'Save Changes' : 'Add Entry'}</button></div>
   `;
@@ -266,10 +268,10 @@ function openTemplateManager() {
           <thead><tr><th>Name</th><th>Activities</th><th>Remarks</th><th>Actions</th></tr></thead>
           <tbody>
             ${templates.map(template => `<tr>
-              <td>${template.name}</td>
-              <td>${template.activities}</td>
-              <td>${template.remarks || '--'}</td>
-              <td><button class="btn-icon btn-template-delete" data-id="${template.id}" title="Delete">${ICONS.trash}</button></td>
+              <td>${escapeHtml(template.name)}</td>
+              <td>${escapeHtml(template.activities)}</td>
+              <td>${escapeHtml(template.remarks || '--')}</td>
+              <td><button class="btn-icon btn-template-delete" data-id="${escapeAttr(template.id)}" title="Delete">${ICONS.trash}</button></td>
             </tr>`).join('')}
           </tbody>
         </table>
@@ -428,7 +430,7 @@ function renderTableSection() {
       <th>Hours</th><th>OT</th><th>Late</th><th>Actions</th>
     </tr></thead><tbody>
       ${items.map(entry => `<tr>
-        <td><input type="checkbox" class="row-select" data-date="${entry.date}" ${selectedDates.has(entry.date) ? 'checked' : ''}></td>
+        <td><input type="checkbox" class="row-select" data-date="${escapeAttr(entry.date)}" ${selectedDates.has(entry.date) ? 'checked' : ''}></td>
         <td>${fmtDate(entry.date)}</td><td>${getDayName(entry.date)}</td>
         <td>${store.formatStatusLabel(store.getEntryStatus(entry))}</td>
         <td class="font-mono">${fmtTimeStr(entry.amTimeIn)}</td><td class="font-mono">${fmtTimeStr(entry.amTimeOut)}</td>
@@ -437,8 +439,8 @@ function renderTableSection() {
         <td class="font-mono">${store.getEntryStatus(entry) === 'present' && entry.overtimeHours > 0 ? formatOvertimeDuration(entry.overtimeHours) : '--'}</td>
         <td class="font-mono">${store.getEntryStatus(entry) === 'present' && entry.lateMinutes > 0 ? fmtMinutes(entry.lateMinutes) : '--'}</td>
         <td><div class="table-actions">
-          <button class="btn-icon btn-edit" data-id="${entry.id}" title="Edit">${ICONS.edit}</button>
-          <button class="btn-icon btn-delete" data-id="${entry.id}" title="Delete">${ICONS.trash}</button>
+          <button class="btn-icon btn-edit" data-id="${escapeAttr(entry.id)}" title="Edit">${ICONS.edit}</button>
+          <button class="btn-icon btn-delete" data-id="${escapeAttr(entry.id)}" title="Delete">${ICONS.trash}</button>
         </div></td>
       </tr>`).join('')}
     </tbody></table></div>
@@ -617,7 +619,7 @@ function bindTimelogEvents(root) {
         <div class="modal-header"><h3>Apply Template</h3><button class="btn-icon modal-close-btn">${ICONS.x}</button></div>
         <div class="modal-body">
           <div class="form-group"><label>Template</label>
-            <select id="apply-template-id">${templates.map(template => `<option value="${template.id}">${template.name}</option>`).join('')}</select>
+            <select id="apply-template-id">${templates.map(template => `<option value="${escapeAttr(template.id)}">${escapeHtml(template.name)}</option>`).join('')}</select>
           </div>
         </div>
         <div class="modal-footer">

@@ -24,6 +24,10 @@ connectDb(MONGODB_URI)
   })
   .catch(err => console.error('MongoDB connection error:', err));
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+// Bind loopback by default. HOST overrides for container or proxy
+// deployments, where a TLS-terminating proxy on the same host should be
+// the only thing facing a network.
+const HOST = process.env.HOST || '127.0.0.1';
+app.listen(PORT, HOST, () => {
+  console.log(`Server running on http://${HOST}:${PORT}`);
 });

@@ -184,6 +184,20 @@ mongodb://127.0.0.1:27018/ojt_dtr_tracker?replicaSet=rs0
   `node .\scripts\recalculate-dtr-derived-fields.mjs` to see which rows would
   change, then add `--apply` to write the corrections with a JSON backup in
   `output/backups/`.
+- Sessions expire 7 days after sign-in. Changing a password or signing
+  out revokes the server-side token, so other copies stop working.
+- The server binds `127.0.0.1` by default. Set `HOST` in `server/.env`
+  only behind a TLS-terminating proxy on the same host.
+- Databases created before scrypt password hashing need a one-time
+  migration before those users can sign in again:
+  `node scripts/migrate-legacy-passwords.mjs` (dry run), then add
+  `--apply`. The same passwords keep working after migration.
+- There is no email-based password reset. An operator with database
+  access can recover a locked-out account with
+  `node scripts/reset-password.mjs <username> --password=<new-password>`,
+  which also signs out existing sessions.
+- Supervisor sign-off is recorded by the trainee, not verified through a
+  supervisor account. Exports label it "as recorded by trainee".
 - `CORS_ORIGINS` in `server/.env` is a comma-separated allowlist of browser
   origins allowed to call the API. It defaults to the Vite dev server on 5173,
   `npm run preview` on 4173, and the single-process production serve on 5000,

@@ -18,6 +18,13 @@ export function sendErrorResponse(res, err, fallbackMessage = 'Internal server e
   const status = getErrorStatus(err);
   if (status >= 500) {
     console.error(logPrefix, err);
+    // 500s go to the log only. err.message at this level carries Mongo
+    // and Mongoose internals (index names, cast values) that help an
+    // attacker aim the next request.
+    return res.status(status).json({ error: fallbackMessage });
+  }
+  if (err?.code === 11000) {
+    return res.status(status).json({ error: 'That record already exists' });
   }
   return res.status(status).json({ error: err?.message || fallbackMessage });
 }

@@ -14,8 +14,11 @@ router.post('/register', async (req, res) => {
     }
     const result = await auth.register({ username, password });
     if (result.status !== 200) {
+      // Duplicate-username probes count against both throttle keys.
+      recordAuthFailure(req, username);
       return res.status(result.status).json(result.body);
     }
+    clearAuthFailures(req, username);
     res.json(result.body);
   } catch (err) {
     sendErrorResponse(res, err, 'Registration failed', 'Registration error:');
@@ -24,7 +27,9 @@ router.post('/register', async (req, res) => {
 
 router.post('/login', async (req, res) => {
   try {
-    // Login keeps accepting stored legacy passwords shorter than the policy.
+    // Login still accepts passwords shorter than the current policy, for
+    // accounts created before it. Plain-text legacy rows must be migrated
+    // with scripts/migrate-legacy-passwords.mjs before they can sign in.
     const { username, password } = auth.validateAuthInput(req.body, { enforcePasswordPolicy: false });
     if (isAuthLimited(req, username)) {
       return res.status(429).json({ error: 'Too many attempts. Try again later.' });
@@ -47,13 +52,33 @@ router.post('/login', async (req, res) => {
 
 router.post('/change-password', requireAuth, async (req, res) => {
   try {
+    if (isAuthLimited(req, req.userId)) {
+      return res.status(429).json({ error: 'Too many attempts. Try again later.' });
+    }
     const result = await auth.changePassword(req.userId, req.body);
+    if (result.status === 401) {
+      recordAuthFailure(req, req.userId);
+    } else if (result.status === 200) {
+      clearAuthFailures(req, req.userId);
+    }
     if (result.status !== 200) {
       return res.status(result.status).json(result.body);
     }
     res.json(result.body);
   } catch (err) {
     sendErrorResponse(res, err, 'Failed to change password', 'Change password error:');
+  }
+});
+
+router.post('/logout', requireAuth, async (req, res) => {
+  try {
+    const result = await auth.logout(req.userId);
+    if (result.status !== 200) {
+      return res.status(result.status).json(result.body);
+    }
+    res.json(result.body);
+  } catch (err) {
+    sendErrorResponse(res, err, 'Logout failed', 'Logout error:');
   }
 });
 

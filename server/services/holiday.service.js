@@ -23,10 +23,18 @@ function clearUserSyncTime(userId) {
   }
 }
 
+// One sync may touch at most this many upstream years. Without a cap a
+// single request could fan out to ~200 fetches against date.nager.at.
+const MAX_SYNC_YEARS = 5;
+
 function getHolidaySyncYears(config) {
   const currentYear = new Date().getFullYear();
   const startYear = Number.parseInt(config?.profile?.startDate?.slice(0, 4), 10);
-  const earliestYear = Number.isInteger(startYear) ? Math.min(startYear, currentYear) : currentYear;
+  // Clamp the look-back so an old or crafted startDate cannot turn every
+  // read into a decades-long sync.
+  const earliestYear = Number.isInteger(startYear)
+    ? Math.max(Math.min(startYear, currentYear), currentYear - (MAX_SYNC_YEARS - 2))
+    : currentYear;
   const years = [];
 
   for (let year = earliestYear; year <= currentYear + 1; year += 1) {
@@ -37,6 +45,7 @@ function getHolidaySyncYears(config) {
 }
 
 function getRequestedHolidaySyncYears(query = {}, config) {
+  const currentYear = new Date().getFullYear();
   const requestedYears = [
     query.year,
     ...(Array.isArray(query.years)
@@ -47,10 +56,20 @@ function getRequestedHolidaySyncYears(query = {}, config) {
   ]
     .flatMap(value => (Array.isArray(value) ? value : [value]))
     .map(value => Number.parseInt(String(value).trim(), 10))
-    .filter(year => Number.isInteger(year) && year >= 1900 && year <= 2100);
+    .filter(year => Number.isInteger(year) && year >= currentYear - 50 && year <= currentYear + 1);
 
-  const fallbackYears = getHolidaySyncYears(config);
-  return [...new Set([...(requestedYears.length ? requestedYears : []), ...fallbackYears])].sort((a, b) => a - b);
+  // Requested years win. When more than the cap arrive, keep the ones
+  // nearest the current year, which are the ones the UI can show.
+  const nearestFirst = years => [...new Set(years)]
+    .sort((a, b) => Math.abs(a - currentYear) - Math.abs(b - currentYear) || a - b);
+  const picked = nearestFirst(requestedYears).slice(0, MAX_SYNC_YEARS);
+  if (picked.length < MAX_SYNC_YEARS) {
+    for (const year of nearestFirst(getHolidaySyncYears(config))) {
+      if (picked.length >= MAX_SYNC_YEARS) break;
+      if (!picked.includes(year)) picked.push(year);
+    }
+  }
+  return picked.sort((a, b) => a - b);
 }
 
 export async function listHolidays(userId, query = {}) {
@@ -142,12 +161,16 @@ export async function deleteHoliday(userId, date) {
   const holiday = await Holiday.findOneAndDelete({ date, userId });
   if (!holiday) return { status: 404, body: { error: 'Holiday not found' } };
 
-  auditQuietly({
-    userId,
-    entity: 'holiday',
-    action: 'delete',
-    before: cleanHolidayForAudit(holiday.toObject()),
-  });
+  try {
+    await writeAuditEvent({
+      userId,
+      entity: 'holiday',
+      action: 'delete',
+      before: cleanHolidayForAudit(holiday.toObject()),
+    });
+  } catch (err) {
+    console.error('Audit write failed:', err);
+  }
   notifyClients(userId, ['holidays'], { deletedHolidays: [date] });
   return { status: 200, body: { success: true } };
 }

@@ -7,10 +7,10 @@ import { downloadBlob } from './export-download.js';
 // Main-thread wrapper kept as the fallback path when Web Workers are
 // unavailable (see export-worker-client.js). Rendering lives in
 // export-excel-build.js so it can run in a worker.
-export function exportDTRtoExcel(entries, holidays, month, year, profile, settings, username = '') {
+export async function exportDTRtoExcel(entries, holidays, month, year, profile, settings, username = '') {
   try {
     const sheet = buildDtrSheetModel({ entries, holidays, month, year, profile, settings });
-    const blob = buildDTRExcelBlob({ sheet, profile, year });
+    const blob = await buildDTRExcelBlob({ sheet, profile, year });
     downloadBlob(blob, buildDTRExportFilename({
       profileName: profile.name,
       username,

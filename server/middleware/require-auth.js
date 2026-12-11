@@ -2,12 +2,14 @@ import { User } from '../models.js';
 import { verifyAuthToken } from '../services/auth-token.js';
 import { cacheAuth, getCachedAuth } from '../services/auth-cache.js';
 
-export const AUTH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+export const AUTH_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export function isAuthTokenExpired(createdAt, now = Date.now(), ttlMs = AUTH_TOKEN_TTL_MS) {
-  if (!createdAt) return false;
+  // A token with no usable issue time cannot prove it is fresh. Expire it
+  // so the user signs in again and receives a timestamped token.
+  if (!createdAt) return true;
   const createdTime = new Date(createdAt).getTime();
-  if (Number.isNaN(createdTime)) return false;
+  if (Number.isNaN(createdTime)) return true;
   return (now - createdTime) > ttlMs;
 }
 
@@ -20,8 +22,7 @@ export async function requireAuth(req, res, next) {
 
   try {
     // Verified sessions are cached briefly so repeat calls skip the database.
-    // getCachedAuth returns the token creation date, or null on a miss;
-    // a cached entry whose createdAt is missing still means "verified".
+    // getCachedAuth returns the token creation date, or null on a miss.
     const cached = getCachedAuth(userId, authToken);
     if (cached !== null) {
       if (isAuthTokenExpired(cached)) {

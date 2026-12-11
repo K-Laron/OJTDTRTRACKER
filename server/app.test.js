@@ -27,6 +27,9 @@ test('API responses include security headers and hide powered-by', async () => {
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
     assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(res.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
+    assert.match(res.headers.get('content-security-policy'), /default-src 'self'/);
+    assert.match(res.headers.get('content-security-policy'), /object-src 'none'/);
+    assert.match(res.headers.get('strict-transport-security'), /max-age=31536000/);
     assert.equal(res.headers.has('x-powered-by'), false);
     const body = await res.json();
     assert.deepEqual(body, { error: 'Not found' });

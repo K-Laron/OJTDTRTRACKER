@@ -1,7 +1,7 @@
 import { store } from '../store.js';
 import { fmtHours, fmtMinutes, fmtDate, getDayName, getCurrentDate, getCurrentTime,
   calculateEntryHours, calculateLate, calculateUndertime,
-  toast, ICONS, fmtTimeStr } from '../utils.js';
+  toast, ICONS, fmtTimeStr, escapeHtml } from '../utils.js';
 import { calculateOvertimeForDate, getScheduledWorkWindow } from '../../shared/work-schedule.js';
 
 let clockIntervalId = null;
@@ -141,7 +141,7 @@ export function render() {
       <div class="card-header"><h3>Attention Needed</h3></div>
       ${alerts.length ? `
         <div class="progress-details">
-          ${alerts.map(alert => `<div class="detail-row"><span class="detail-label">${fmtDate(alert.date)}</span><span class="detail-value">${alert.message}</span></div>`).join('')}
+          ${alerts.map(alert => `<div class="detail-row"><span class="detail-label">${fmtDate(alert.date)}</span><span class="detail-value">${escapeHtml(alert.message)}</span></div>`).join('')}
         </div>
       ` : `<div class="empty-state"><h4>No immediate record issues</h4><p>Your recent worked days look complete.</p></div>`}
     </div>

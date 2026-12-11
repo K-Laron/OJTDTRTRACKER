@@ -57,6 +57,7 @@ test('sendErrorResponse formats response and suppresses console.error for client
 
   sendErrorResponse(serverRes, new Error('Database down'), 'Fallback', 'Test:');
   assert.equal(serverRes.statusCode, 500);
-  assert.deepEqual(serverRes.payload, { error: 'Database down' });
+  // 500s return the fallback only. The internal message goes to the log.
+  assert.deepEqual(serverRes.payload, { error: 'Fallback' });
   assert.equal(logged, true, 'Server runtime errors must log with console.error');
 });

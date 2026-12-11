@@ -7,7 +7,7 @@ import { buildDTRExcelBlob } from './export-excel-build.js';
 self.onmessage = async (event) => {
   const { id, kind, args } = event.data || {};
   try {
-    const blob = kind === 'pdf' ? buildDTRPdfBlob(args) : buildDTRExcelBlob(args);
+    const blob = kind === 'pdf' ? buildDTRPdfBlob(args) : await buildDTRExcelBlob(args);
     const buffer = await blob.arrayBuffer();
     self.postMessage({ id, ok: true, buffer }, [buffer]);
   } catch (err) {

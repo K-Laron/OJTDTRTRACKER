@@ -1,7 +1,7 @@
 import './style.css';
 import { router } from './router.js';
 import { store } from './store.js';
-import { ICONS, getCurrentDate, requestRender, toast } from './utils.js';
+import { ICONS, getCurrentDate, requestRender, toast, escapeHtml } from './utils.js';
 import { buildJsonExportFilename } from './lib/export-filenames.js';
 import { switchThemeWithTransition } from './lib/theme-transition.js';
 
@@ -88,8 +88,8 @@ function renderPagePlaceholder(title, message) {
     <div class="card" style="max-width:520px">
       <div class="empty-state">
         ${ICONS.clock}
-        <h4>${title}</h4>
-        <p>${message}</p>
+        <h4>${escapeHtml(title)}</h4>
+        <p>${escapeHtml(message)}</p>
       </div>
     </div>
   `;
