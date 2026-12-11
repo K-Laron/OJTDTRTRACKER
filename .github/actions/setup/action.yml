@@ -1,20 +1,32 @@
 name: setup
-description: Checkout-ready Node setup with npm cache and install.
+description: Node setup with a lockfile-keyed node_modules cache. Restores cached dependencies, or runs npm ci on a cache miss.
 
 inputs:
   node-version:
     description: Node.js version
     required: false
     default: "22"
+  kind:
+    description: "full installs devDependencies, prod omits them"
+    required: false
+    default: "full"
 
 runs:
   using: composite
   steps:
     - name: Setup Node
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@v7
       with:
         node-version: ${{ inputs.node-version }}
-        cache: npm
+    - name: Restore node_modules
+      id: node-modules
+      uses: actions/cache@v6
+      with:
+        path: node_modules
+        key: ${{ runner.os }}-${{ runner.arch }}-node${{ inputs.node-version }}-${{ inputs.kind }}-${{ hashFiles('package-lock.json') }}
+    # No package in the lockfile needs an install script (Rolldown ships
+    # its binary as an optional dependency), so skip them and the audit call.
     - name: Install dependencies
+      if: steps.node-modules.outputs.cache-hit != 'true'
       shell: bash
-      run: npm ci
+      run: npm ci --ignore-scripts --no-audit --no-fund ${{ inputs.kind == 'prod' && '--omit=dev' || '' }}
