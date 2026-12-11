@@ -1,10 +1,18 @@
 import { Config, Holiday } from '../models.js';
 import { sanitizeHoliday } from '../tracker-core.js';
 import { syncPhilippinePublicHolidays } from '../holiday-sync.js';
-import { withOptionalTransaction } from '../db.js';
 import { notifyClients } from '../sync-hub.js';
 import { writeAuditEvent } from './audit.service.js';
 import { cleanHolidayForAudit } from './snapshots.js';
+
+// Single-document writes do not need a transaction; audit inserts are
+// dispatched without awaiting so they add no round trip to the response
+// (see entry.service.js).
+function auditQuietly(event) {
+  writeAuditEvent(event).catch(err => {
+    console.error('Audit write failed:', err);
+  });
+}
 
 const userSyncTimes = new Map();
 const SYNC_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -59,97 +67,87 @@ export async function listHolidays(userId, query = {}) {
 
   let holidays = existingHolidays;
   if (shouldSync) {
-    try {
-      const syncResult = await syncPhilippinePublicHolidays({
-        userId,
-        years: syncYears,
-        HolidayModel: Holiday,
-        existingHolidays,
+    // Stamp the attempt up front so concurrent reads do not each queue a sync.
+    userSyncTimes.set(syncKey, Date.now());
+    const syncPromise = syncPhilippinePublicHolidays({
+      userId,
+      years: syncYears,
+      HolidayModel: Holiday,
+      existingHolidays,
+    })
+      .then(async (syncResult) => {
+        if (syncResult.changed) {
+          notifyClients(userId, ['holidays']);
+          return Holiday.find({ userId }).sort({ date: 1 }).lean();
+        }
+        return null;
+      })
+      .catch((syncErr) => {
+        console.error('Philippine holiday sync error:', syncErr);
+        return null;
       });
-      userSyncTimes.set(syncKey, Date.now());
-      if (syncResult.changed) {
-        holidays = await Holiday.find({ userId }).sort({ date: 1 }).lean();
-      }
-    } catch (syncErr) {
-      console.error('Philippine holiday sync error:', syncErr);
+
+    if (isForced) {
+      // An explicit force is a user action: wait for fresh data.
+      holidays = (await syncPromise) || holidays;
     }
+    // Otherwise return what is stored now; the sync finishes in the
+    // background and notifyClients pushes the update to open tabs.
   }
 
   return holidays;
 }
 
 export async function createHoliday(userId, body = {}) {
-  const { result } = await withOptionalTransaction(async (session) => {
-    const sanitizedHoliday = sanitizeHoliday(body);
-    const existingQuery = Holiday.findOne({ userId, date: sanitizedHoliday.date });
-    if (session) existingQuery.session(session);
-    const existingHoliday = await existingQuery;
-    if (existingHoliday) {
-      return { status: 400, body: { error: 'A holiday or leave already exists for this date' } };
-    }
+  const sanitizedHoliday = sanitizeHoliday(body);
+  const existingHoliday = await Holiday.findOne({ userId, date: sanitizedHoliday.date });
+  if (existingHoliday) {
+    return { status: 400, body: { error: 'A holiday or leave already exists for this date' } };
+  }
 
-    const [holiday] = await Holiday.create([{ ...sanitizedHoliday, userId }], session ? { session } : undefined);
-    await writeAuditEvent({
-      userId,
-      entity: 'holiday',
-      action: 'create',
-      after: cleanHolidayForAudit(holiday.toObject()),
-    }, session);
-    return { status: 200, body: holiday.toObject() };
+  const [holiday] = await Holiday.create([{ ...sanitizedHoliday, userId }]);
+  auditQuietly({
+    userId,
+    entity: 'holiday',
+    action: 'create',
+    after: cleanHolidayForAudit(holiday.toObject()),
   });
 
-  if (result.status === 200) {
-    clearUserSyncTime(userId);
-    notifyClients(userId, ['holidays']);
-  }
-  return result;
+  clearUserSyncTime(userId);
+  notifyClients(userId, ['holidays'], { holidays: [holiday.toObject()] });
+  return { status: 200, body: holiday.toObject() };
 }
 
 export async function updateHoliday(userId, date, body = {}) {
-  const { result } = await withOptionalTransaction(async (session) => {
-    const sanitizedHoliday = sanitizeHoliday({ ...body, date });
-    const existingQuery = Holiday.findOne({ userId, date });
-    if (session) existingQuery.session(session);
-    const existingHoliday = await existingQuery;
-    const holiday = await Holiday.findOneAndUpdate(
-      { userId, date },
-      { ...sanitizedHoliday, userId },
-      { returnDocument: 'after', upsert: true, session: session || undefined }
-    );
-    await writeAuditEvent({
-      userId,
-      entity: 'holiday',
-      action: existingHoliday ? 'update' : 'create',
-      before: cleanHolidayForAudit(existingHoliday?.toObject()),
-      after: cleanHolidayForAudit(holiday.toObject()),
-    }, session);
-    return { status: 200, body: holiday.toObject() };
+  const sanitizedHoliday = sanitizeHoliday({ ...body, date });
+  const existingHoliday = await Holiday.findOne({ userId, date });
+  const holiday = await Holiday.findOneAndUpdate(
+    { userId, date },
+    { ...sanitizedHoliday, userId },
+    { returnDocument: 'after', upsert: true }
+  );
+  auditQuietly({
+    userId,
+    entity: 'holiday',
+    action: existingHoliday ? 'update' : 'create',
+    before: cleanHolidayForAudit(existingHoliday?.toObject()),
+    after: cleanHolidayForAudit(holiday.toObject()),
   });
 
-  if (result.status === 200) {
-    notifyClients(userId, ['holidays']);
-  }
-  return result;
+  notifyClients(userId, ['holidays'], { holidays: [holiday.toObject()] });
+  return { status: 200, body: holiday.toObject() };
 }
 
 export async function deleteHoliday(userId, date) {
-  const { result } = await withOptionalTransaction(async (session) => {
-    const holiday = await Holiday.findOneAndDelete(
-      { date, userId },
-      { session: session || undefined }
-    );
-    if (!holiday) return { status: 404, body: { error: 'Holiday not found' } };
-    await writeAuditEvent({
-      userId,
-      entity: 'holiday',
-      action: 'delete',
-      before: cleanHolidayForAudit(holiday.toObject()),
-    }, session);
-    return { status: 200, body: { success: true } };
-  });
+  const holiday = await Holiday.findOneAndDelete({ date, userId });
+  if (!holiday) return { status: 404, body: { error: 'Holiday not found' } };
 
-  if (result.status === 200) {
-    notifyClients(userId, ['holidays']);
-  }
-  return result;
+  auditQuietly({
+    userId,
+    entity: 'holiday',
+    action: 'delete',
+    before: cleanHolidayForAudit(holiday.toObject()),
+  });
+  notifyClients(userId, ['holidays'], { deletedHolidays: [date] });
+  return { status: 200, body: { success: true } };
 }

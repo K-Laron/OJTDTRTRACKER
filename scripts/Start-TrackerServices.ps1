@@ -40,6 +40,12 @@ $started = [ordered]@{
   frontendPid = $null
 }
 
+# Build the frontend once at launch (a few seconds). The backend serves
+# dist/ itself in production mode: one process, no Vite dev/preview server
+# and no proxy hop for API calls. The Vite dev server on 5173 remains the
+# development mode via `npm run dev`.
+& cmd.exe /c "npm run build 1>> `"$viteLog`" 2>>&1"
+
 if (-not (Test-PortListening -Port 5000)) {
   $backend = Start-Process -FilePath "cmd.exe" `
     -ArgumentList "/c", "set `"MONGODB_URI=$localMongoUri`" && set `"PORT=5000`" && node server.js 1>> `"$serverLog`" 2>>&1" `
@@ -49,17 +55,8 @@ if (-not (Test-PortListening -Port 5000)) {
   $started.backendPid = $backend.Id
 }
 
-if (-not (Test-PortListening -Port 5173)) {
-  $frontend = Start-Process -FilePath "cmd.exe" `
-    -ArgumentList "/c", "npm run dev -- --strictPort 1>> `"$viteLog`" 2>>&1" `
-    -WorkingDirectory $root `
-    -WindowStyle Hidden `
-    -PassThru
-  $started.frontendPid = $frontend.Id
-}
-
 $started | ConvertTo-Json | Set-Content -Path $pidFile -Encoding UTF8
 
-if (Wait-PortListening -Port 5173 -TimeoutSeconds 30) {
-  Start-Process "http://localhost:5173" | Out-Null
+if (Wait-PortListening -Port 5000 -TimeoutSeconds 30) {
+  Start-Process "http://localhost:5000" | Out-Null
 }

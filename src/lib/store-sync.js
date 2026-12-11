@@ -5,27 +5,45 @@ export async function fetchAllEntries({ request, headers, isCurrent, pageLimit =
   if (Array.isArray(first)) return first;
 
   const byId = new Map();
-  for (const entry of first.items || []) {
-    if (entry?.id && !byId.has(entry.id)) byId.set(entry.id, entry);
-  }
-  let page = 2;
-  let hasMore = Boolean(first.hasMore);
-  while (hasMore) {
-    const chunk = await request(pagePath(page), { headers }, { logoutOn401: true });
-    if (!isCurrent()) return null;
-    if (Array.isArray(chunk)) {
-      for (const entry of chunk) {
-        if (entry?.id && !byId.has(entry.id)) byId.set(entry.id, entry);
-      }
-      break;
-    }
-    for (const entry of chunk.items || []) {
+  const merge = (items) => {
+    for (const entry of items || []) {
       if (entry?.id && !byId.has(entry.id)) byId.set(entry.id, entry);
     }
-    hasMore = Boolean(chunk.hasMore);
-    page += 1;
+  };
+  merge(first.items);
+
+  // The first page reports the total, so remaining pages can be fetched in
+  // parallel instead of one round trip per page.
+  const totalPages = Number.isFinite(first.total)
+    ? Math.ceil(first.total / pageLimit)
+    : 0;
+  let fetchedPages = 1;
+  if (totalPages > 1) {
+    const pages = Array.from({ length: totalPages - 1 }, (_, i) => i + 2);
+    const chunks = await Promise.all(
+      pages.map(page => request(pagePath(page), { headers }, { logoutOn401: true })),
+    );
+    if (!isCurrent()) return null;
+    for (const chunk of chunks) merge(Array.isArray(chunk) ? chunk : chunk.items);
+    fetchedPages = totalPages;
+  } else {
+    let page = 2;
+    let hasMore = Boolean(first.hasMore);
+    while (hasMore) {
+      const chunk = await request(pagePath(page), { headers }, { logoutOn401: true });
+      if (!isCurrent()) return null;
+      if (Array.isArray(chunk)) {
+        merge(chunk);
+        fetchedPages = page;
+        break;
+      }
+      merge(chunk.items);
+      hasMore = Boolean(chunk.hasMore);
+      page += 1;
+      fetchedPages = page - 1;
+    }
   }
-  if (page > 2) {
+  if (fetchedPages > 1) {
     const reconcile = await request(pagePath(1), { headers }, { logoutOn401: true });
     if (!isCurrent()) return null;
     const fresh = Array.isArray(reconcile) ? reconcile : (reconcile.items || []);

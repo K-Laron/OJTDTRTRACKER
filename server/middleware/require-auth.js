@@ -1,5 +1,6 @@
 import { User } from '../models.js';
 import { verifyAuthToken } from '../services/auth-token.js';
+import { cacheAuth, getCachedAuth } from '../services/auth-cache.js';
 
 export const AUTH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
@@ -18,6 +19,18 @@ export async function requireAuth(req, res, next) {
   if (!userId || !authToken) return res.status(401).json({ error: 'Unauthorized' });
 
   try {
+    // Verified sessions are cached briefly so repeat calls skip the database.
+    // getCachedAuth returns the token creation date, or null on a miss;
+    // a cached entry whose createdAt is missing still means "verified".
+    const cached = getCachedAuth(userId, authToken);
+    if (cached !== null) {
+      if (isAuthTokenExpired(cached)) {
+        return res.status(401).json({ error: 'Session expired' });
+      }
+      req.userId = userId;
+      return next();
+    }
+
     const user = await User.findById(userId).select('authTokenHash authTokenCreatedAt').lean();
     if (!user?.authTokenHash || !verifyAuthToken(user.authTokenHash, authToken)) {
       return res.status(401).json({ error: 'Unauthorized' });
@@ -25,6 +38,7 @@ export async function requireAuth(req, res, next) {
     if (isAuthTokenExpired(user.authTokenCreatedAt)) {
       return res.status(401).json({ error: 'Session expired' });
     }
+    cacheAuth(userId, authToken, user.authTokenCreatedAt);
     req.userId = userId;
     next();
   } catch (err) {

@@ -126,7 +126,9 @@ export function buildHolidaySourceBackfillPlan(existingHolidays, incomingPublicH
 }
 
 async function fetchPublicHolidayYear(year) {
-  const response = await fetch(`${HOLIDAY_API_BASE}/PublicHolidays/${year}/${PH_COUNTRY_CODE}`);
+  const response = await fetch(`${HOLIDAY_API_BASE}/PublicHolidays/${year}/${PH_COUNTRY_CODE}`, {
+    signal: AbortSignal.timeout(5000),
+  });
   if (!response.ok) {
     throw new Error(`Holiday API request failed with status ${response.status}`);
   }

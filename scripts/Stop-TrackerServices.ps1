@@ -40,7 +40,7 @@ if (Test-Path $pidFile) {
   }
 }
 
-foreach ($port in 5000, 5173) {
+foreach ($port in 5000, 5173, 4173) {
   Stop-PortProcess -Port $port
 }
 

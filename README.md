@@ -16,7 +16,7 @@ OJT DTR Tracker is a local desktop daily time record system for OJT hour trackin
 
 ## Runtime Architecture
 
-- Frontend: Vite + vanilla JavaScript on `http://localhost:5173`
+- Frontend: Vite production build served by the Express backend itself on `http://localhost:5000` (the launcher builds once at startup; `npm run dev` on 5173 remains the development mode)
 - Backend: Express API on port `5000`
 - Database: MongoDB via Mongoose
 - Export: `jspdf`, `jspdf-autotable`, `xlsx`
@@ -63,10 +63,9 @@ Recommended launcher flow:
 That launcher:
 
 - starts the optional workspace-local Mongo helper on port `27018`
-- starts the backend on port `5000` if it is not already listening
+- builds the frontend once, then starts the backend on port `5000` if it is not already listening; the backend serves the production bundle and the API from one process
 - launches the backend with `MONGODB_URI=mongodb://127.0.0.1:27018/ojt_dtr_tracker?replicaSet=rs0`
-- starts the Vite frontend on port `5173` if it is not already listening
-- opens `http://localhost:5173`
+- opens `http://localhost:5000`
 
 To stop everything started by the launcher:
 
@@ -186,8 +185,9 @@ mongodb://127.0.0.1:27018/ojt_dtr_tracker?replicaSet=rs0
   change, then add `--apply` to write the corrections with a JSON backup in
   `output/backups/`.
 - `CORS_ORIGINS` in `server/.env` is a comma-separated allowlist of browser
-  origins allowed to call the API. It defaults to the Vite dev server on 5173
-  and `npm run preview` on 4173, on both localhost and 127.0.0.1. A request
+  origins allowed to call the API. It defaults to the Vite dev server on 5173,
+  `npm run preview` on 4173, and the single-process production serve on 5000,
+  on both localhost and 127.0.0.1. A request
   from any other origin is rejected with 403. If you serve the frontend from a
   different port, add that origin here.
 

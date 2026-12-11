@@ -2,13 +2,21 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/require-auth.js';
 import * as holidays from '../services/holiday.service.js';
 import { sendErrorResponse } from './errors.js';
+import { getResourceVersion, resourceEtag } from '../resource-version.js';
+import { sendCachedJson } from '../payload-cache.js';
 
 const router = Router();
 router.use(requireAuth);
 
 router.get('/', async (req, res) => {
   try {
-    res.json(await holidays.listHolidays(req.userId, req.query));
+    const queryKey = JSON.stringify(req.query || {});
+    await sendCachedJson(req, res, {
+      key: `${req.userId}:holidays:${queryKey}`,
+      version: getResourceVersion(req.userId, 'holidays'),
+      etag: resourceEtag(req.userId, 'holidays', queryKey),
+      compute: () => holidays.listHolidays(req.userId, req.query),
+    });
   } catch (err) {
     sendErrorResponse(res, err, 'Failed to fetch holidays', 'Fetch holidays error:');
   }

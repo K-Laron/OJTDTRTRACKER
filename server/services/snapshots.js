@@ -42,11 +42,21 @@ export async function getUserStateSnapshot(userId, session = null) {
     configQuery.session(session);
   }
 
-  const [entries, holidays, config] = await Promise.all([
-    entriesQuery.lean(),
-    holidaysQuery.lean(),
-    configQuery.lean(),
-  ]);
+  // One ClientSession cannot run operations concurrently; the MongoDB
+  // driver rejects parallel same-session work (ConflictingOperationInProgress).
+  // Without a session the reads are independent and run in parallel.
+  let entries, holidays, config;
+  if (session) {
+    entries = await entriesQuery.lean();
+    holidays = await holidaysQuery.lean();
+    config = await configQuery.lean();
+  } else {
+    [entries, holidays, config] = await Promise.all([
+      entriesQuery.lean(),
+      holidaysQuery.lean(),
+      configQuery.lean(),
+    ]);
+  }
 
   return {
     entries: entries.map(cleanEntryForAudit),

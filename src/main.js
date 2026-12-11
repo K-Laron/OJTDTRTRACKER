@@ -425,6 +425,18 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 
+// Prefetch every route chunk during idle time so first navigation to any
+// page is instant instead of a cold module fetch. Data is already local.
+const scheduleIdle = window.requestIdleCallback || ((cb) => setTimeout(() => cb(), 300));
+scheduleIdle(() => {
+  Object.keys(routeLoaders).forEach(path => {
+    loadPageModule(path).catch(() => {});
+  });
+  import('./lib/export-worker-client.js')
+    .then(module => module.warmExportWorker())
+    .catch(() => {});
+}, { timeout: 2500 });
+
 window.addEventListener('offline', () => {
   let banner = document.getElementById('offline-banner');
   if (!banner) {

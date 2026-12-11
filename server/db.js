@@ -14,23 +14,30 @@ export function isTransactionUnsupported(err) {
   );
 }
 
+// Transaction support is detected once. Probing per call meant every
+// mutation on standalone MongoDB paid a failed transaction attempt plus a
+// full re-run of the work without a session.
 // ponytail: single global session helper, per-route sessions if contention shows up
+let transactionSupport = null;
+
 export async function withOptionalTransaction(work) {
+  if (transactionSupport === false) {
+    return { result: await work(null), usedTransaction: false };
+  }
   const session = await mongoose.startSession();
-  let usedTransaction = false;
   try {
     let result;
     try {
       await session.withTransaction(async () => {
-        usedTransaction = true;
         result = await work(session);
       });
-      return { result, usedTransaction };
+      transactionSupport = true;
+      return { result, usedTransaction: true };
     } catch (err) {
       if (!isTransactionUnsupported(err)) throw err;
-      usedTransaction = false;
+      transactionSupport = false;
       result = await work(null);
-      return { result, usedTransaction };
+      return { result, usedTransaction: false };
     }
   } finally {
     await session.endSession();
