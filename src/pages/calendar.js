@@ -2,7 +2,7 @@ import { store } from '../store.js';
 import { ensureYearHolidays } from './holiday-refresh.js';
 import { formatHolidayTypeLabel } from '../../shared/labels.js';
 import { fmtHours, getDayName, getDaysInMonth, MONTHS, ICONS,
-  openModal, closeModal, confirmDialog, toast, getCurrentDate, fmtDate, fmtTimeStr, requestRender } from '../utils.js';
+  openModal, closeModal, confirmDialog, toast, getCurrentDate, fmtDate, fmtTimeStr, requestRender, escapeHtml, escapeAttr } from '../utils.js';
 
 let selYear = new Date().getFullYear();
 let selMonth = new Date().getMonth();
@@ -66,11 +66,12 @@ function showDayDetails(date) {
       <tr><td class="text-muted">AM</td><td class="font-mono">${fmtTimeStr(entry.amTimeIn)} – ${fmtTimeStr(entry.amTimeOut)}</td></tr>
       <tr><td class="text-muted">PM</td><td class="font-mono">${fmtTimeStr(entry.pmTimeIn)} – ${fmtTimeStr(entry.pmTimeOut)}</td></tr>
       <tr><td class="text-muted">Hours</td><td>${fmtHours(entry.hoursRendered)}</td></tr>
-      ${entry.activities ? `<tr><td class="text-muted">Activities</td><td>${entry.activities}</td></tr>` : ''}
+      ${entry.activities ? `<tr><td class="text-muted">Activities</td><td>${escapeHtml(entry.activities)}</td></tr>` : ''}
     </table>`;
   }
   if (!entry) body += '<p class="text-muted">No record for this day.</p>';
-  openModal(`<div class="modal-header"><h3>Day Details</h3><button class="btn-icon" onclick="document.querySelector('.modal-overlay')?.remove()">${ICONS.x}</button></div><div class="modal-body">${body}</div>`);
+  const overlay = openModal(`<div class="modal-header"><h3>Day Details</h3><button class="btn-icon modal-close-btn">${ICONS.x}</button></div><div class="modal-body">${body}</div>`);
+  overlay.querySelector('.modal-close-btn')?.addEventListener('click', closeModal);
 }
 
 function openAddHolidayModal() {
@@ -124,18 +125,18 @@ function renderHolidayLane(title, items, variant) {
       <div class="calendar-pill-lane-title">${title}</div>
       <div class="calendar-pill-list ${countClass}">
         ${items.map(item => `
-          <article class="calendar-pill calendar-pill--${variant}" data-date="${item.date}">
+          <article class="calendar-pill calendar-pill--${variant}" data-date="${escapeAttr(item.date)}">
             <div class="calendar-pill-date">
               <span class="calendar-pill-date-num">${new Date(item.date).getDate()}</span>
               <span class="calendar-pill-date-day">${getDayName(item.date)}</span>
             </div>
             <div class="calendar-pill-body">
-              <div class="calendar-pill-name">${item.name}</div>
+              <div class="calendar-pill-name">${escapeHtml(item.name)}</div>
               <div class="calendar-pill-meta">${fmtDate(item.date)}</div>
             </div>
             <div class="calendar-pill-actions">
               <span class="badge ${variant === 'holiday' ? 'badge-info' : ''} calendar-pill-type">${formatHolidayTypeLabel(item.type)}</span>
-              <button class="btn-icon btn-rm-holiday" data-date="${item.date}" title="Remove">${ICONS.trash}</button>
+              <button class="btn-icon btn-rm-holiday" data-date="${escapeAttr(item.date)}" title="Remove">${ICONS.trash}</button>
             </div>
           </article>
         `).join('')}
@@ -161,7 +162,7 @@ export function render() {
     cells += `
       <div class="cal-cell ${cls} ${isToday ? 'cal-today' : ''}" data-date="${dateStr}">
         <span class="cal-num">${d}</span>
-        ${label ? `<span class="cal-label">${label}</span>` : ''}
+        ${label ? `<span class="cal-label">${escapeHtml(label)}</span>` : ''}
       </div>
     `;
   }

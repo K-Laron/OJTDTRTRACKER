@@ -1,6 +1,6 @@
 import { store } from '../store.js';
 import { ensureYearHolidays } from './holiday-refresh.js';
-import { MONTHS, ICONS, getDaysInMonth, requestRender, formatOvertimeDuration, openModal, closeModal, confirmDialog, toast } from '../utils.js';
+import { MONTHS, ICONS, getDaysInMonth, requestRender, formatOvertimeDuration, openModal, closeModal, confirmDialog, toast, escapeHtml, escapeAttr } from '../utils.js';
 import { buildDtrSheetModel } from '../lib/dtr-sheet-model.js';
 
 let selYear = new Date().getFullYear();
@@ -120,14 +120,14 @@ function renderSheetContent() {
       <td class="font-mono">${row.pmTimeOut === '--' ? '' : row.pmTimeOut}</td>
       <td class="font-mono">${row.hasClockOut ? hours(row.hoursRendered) : ''}</td>
       <td class="font-mono">${row.overtimeHours > 0 ? hours(row.overtimeHours) : ''}</td>
-      <td class="dtr-text-cell">${row.activities}</td>
-      <td class="dtr-text-cell">${row.remarks}</td>
+      <td class="dtr-text-cell">${escapeHtml(row.activities)}</td>
+      <td class="dtr-text-cell">${escapeHtml(row.remarks)}</td>
     </tr>
   `);
 
   return `
     ${monthLoading ? '<div class="card mb-4"><div class="empty-state"><h4>Loading month records...</h4></div></div>' : ''}
-    ${monthError ? `<div class="card mb-4"><div class="empty-state"><h4>Month data unavailable</h4><p>${monthError}</p></div></div>` : ''}
+    ${monthError ? `<div class="card mb-4"><div class="empty-state"><h4>Month data unavailable</h4><p>${escapeHtml(monthError)}</p></div></div>` : ''}
 
     <div class="dtr-form" id="dtr-printable">
       <div class="dtr-header">
@@ -136,12 +136,12 @@ function renderSheetContent() {
       </div>
 
       <div class="dtr-info">
-        <div class="info-field"><span class="info-label">Name:</span><span class="info-value">${profile.name || '_______________'}</span></div>
-        <div class="info-field"><span class="info-label">Department:</span><span class="info-value">${profile.department || '_______________'}</span></div>
-        <div class="info-field"><span class="info-label">Month/Year:</span><span class="info-value">${sheet.monthLabel}</span></div>
-        <div class="info-field"><span class="info-label">Supervisor:</span><span class="info-value">${profile.supervisor || '_______________'}</span></div>
-        <div class="info-field"><span class="info-label">Position:</span><span class="info-value">${profile.position || 'OJT Trainee'}</span></div>
-        <div class="info-field"><span class="info-label">Schedule:</span><span class="info-value">${sheet.scheduleText}</span></div>
+        <div class="info-field"><span class="info-label">Name:</span><span class="info-value">${escapeHtml(profile.name || '_______________')}</span></div>
+        <div class="info-field"><span class="info-label">Department:</span><span class="info-value">${escapeHtml(profile.department || '_______________')}</span></div>
+        <div class="info-field"><span class="info-label">Month/Year:</span><span class="info-value">${escapeHtml(sheet.monthLabel)}</span></div>
+        <div class="info-field"><span class="info-label">Supervisor:</span><span class="info-value">${escapeHtml(profile.supervisor || '_______________')}</span></div>
+        <div class="info-field"><span class="info-label">Position:</span><span class="info-value">${escapeHtml(profile.position || 'OJT Trainee')}</span></div>
+        <div class="info-field"><span class="info-label">Schedule:</span><span class="info-value">${escapeHtml(sheet.scheduleText)}</span></div>
       </div>
 
       <div class="table-wrap">
@@ -182,9 +182,9 @@ function renderSheetContent() {
         <div style="display:flex;align-items:center;gap:10px">
           <span style="color:#06d6a0;display:inline-flex">${ICONS.check}</span>
           <div>
-            <div style="font-weight:700;color:#06d6a0;font-size:0.95rem">OFFICIALLY SIGNED OFF & VERIFIED</div>
-            <div style="font-size:0.85rem;color:var(--text-muted)">Verified by <strong>${signOff.supervisor}</strong> on ${new Date(signOff.signedAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</div>
-            ${signOff.remarks ? `<div style="font-size:0.8rem;color:var(--text-secondary);margin-top:2px"><em>Remarks: ${signOff.remarks}</em></div>` : ""}
+            <div style="font-weight:700;color:#06d6a0;font-size:0.95rem">SIGNED OFF (AS RECORDED BY TRAINEE)</div>
+            <div style="font-size:0.85rem;color:var(--text-muted)">Supervisor named: <strong>${escapeHtml(signOff.supervisor)}</strong> on ${new Date(signOff.signedAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</div>
+            ${signOff.remarks ? `<div style="font-size:0.8rem;color:var(--text-secondary);margin-top:2px"><em>Remarks: ${escapeHtml(signOff.remarks)}</em></div>` : ""}
           </div>
         </div>
         <button class="btn btn-ghost btn-sm no-print" id="btn-retract-signoff" style="color:var(--text-muted)">Retract</button>
@@ -192,12 +192,12 @@ function renderSheetContent() {
 
       <div class="dtr-footer">
         <div class="dtr-signature">
-          <div class="sig-line">${profile.name || '_______________'}</div>
+          <div class="sig-line">${escapeHtml(profile.name || '_______________')}</div>
           <div class="sig-label">Trainee's Signature</div>
         </div>
         <div class="dtr-signature">
-          <div class="sig-line">${signOff ? signOff.supervisor : (profile.supervisor || '_______________')}</div>
-          <div class="sig-label">Verified By (Supervisor)${signOff ? ` • Signed ${new Date(signOff.signedAt).toLocaleDateString()}` : ""}</div>
+          <div class="sig-line">${escapeHtml(signOff ? signOff.supervisor : (profile.supervisor || '_______________'))}</div>
+          <div class="sig-label">Supervisor (as recorded by trainee)${signOff ? ` • Signed ${new Date(signOff.signedAt).toLocaleDateString()}` : ""}</div>
         </div>
       </div>
     </div>
@@ -263,15 +263,15 @@ function bindDtrEvents(root) {
         <div class="modal-header"><h3>Supervisor Sign-Off</h3><button class="btn-icon modal-close-btn">${ICONS.x}</button></div>
         <div class="modal-body">
           <p style="font-size:0.9rem;color:var(--text-secondary);margin-bottom:1rem">
-            Record supervisor verification for ${MONTHS[selMonth]} ${selYear}. This marks the monthly report as officially reviewed and approved.
+            Record the supervisor sign-off for ${MONTHS[selMonth]} ${selYear} as reported to you. The app has no supervisor account, so this is self-attested and exports label it that way.
           </p>
           <div class="form-group mb-3">
             <label>Supervisor Name</label>
-            <input type="text" id="signoff-supervisor" value="${existing?.supervisor || store.state.profile.supervisor || ''}" placeholder="Supervisor name">
+            <input type="text" id="signoff-supervisor" value="${escapeAttr(existing?.supervisor || store.state.profile.supervisor || '')}" placeholder="Supervisor name">
           </div>
           <div class="form-group mb-3">
             <label>Approval Notes / Remarks (Optional)</label>
-            <textarea id="signoff-remarks" rows="2" placeholder="e.g. Completed all allocated department deliverables.">${existing?.remarks || ''}</textarea>
+            <textarea id="signoff-remarks" rows="2" placeholder="e.g. Completed all allocated department deliverables.">${escapeHtml(existing?.remarks || '')}</textarea>
           </div>
         </div>
         <div class="modal-footer">

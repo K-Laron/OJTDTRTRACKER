@@ -46,6 +46,22 @@ import configRoutes from './routes/config.routes.js';
 import importRoutes from './routes/import.routes.js';
 import syncRoutes from './routes/sync.routes.js';
 import bootstrapRoutes from './routes/bootstrap.routes.js';
+import { createRateLimiter, rateLimitKey } from './middleware/rate-limit.js';
+
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+].join('; ');
 
 export function createApp({ allowedOrigins = null, staticDir = null } = {}) {
   const app = express();
@@ -62,6 +78,10 @@ export function createApp({ allowedOrigins = null, staticDir = null } = {}) {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    // HSTS is ignored over plain HTTP. It takes effect once a TLS proxy
+    // fronts this process, which is the supported deployment shape.
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     next();
   });
   app.use(cors({
@@ -72,6 +92,9 @@ export function createApp({ allowedOrigins = null, staticDir = null } = {}) {
   }));
   app.use(express.json({ limit: '5mb' }));
   app.use(gzipMiddleware);
+  // Generous ceiling for ordinary browsing. Import gets a much tighter
+  // one in its own router because each call rewrites a whole account.
+  app.use('/api', createRateLimiter({ windowMs: 60_000, max: 600, keyFor: rateLimitKey }));
 
   app.use('/api/bootstrap', bootstrapRoutes);
   app.use('/api/sync', syncRoutes);

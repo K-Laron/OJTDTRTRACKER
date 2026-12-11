@@ -1,7 +1,11 @@
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
 
 // Pure spreadsheet rendering from a prebuilt sheet model. No store/DOM
 // imports so this module can run inside a Web Worker (see export-worker.js).
+//
+// ExcelJS replaced SheetJS: the last SheetJS release on npm (0.18.5) has
+// unpatched prototype pollution and ReDoS advisories with no fix
+// available through the registry.
 
 const HEADERS = [
   'Day', 'Day Name', 'AM In', 'AM Out', 'PM In', 'PM Out',
@@ -20,6 +24,14 @@ const hoursCell = (value) => Number(value.toFixed(2));
 // Numeric cells, so a spreadsheet can still sum and sort these columns.
 const numberCell = (value) => (value > 0 ? value : '');
 
+// A text cell that starts with =, +, -, @, tab, or carriage return can be
+// executed as a formula by spreadsheet apps. Prefix it so the export
+// stays inert data. Only free-text cells need this.
+const safeTextCell = (value) => {
+  const text = value == null ? '' : String(value);
+  return /^[=+@\t\r-]/.test(text) ? `'${text}` : text;
+};
+
 function toRowValues(row) {
   return [
     row.day,
@@ -32,22 +44,12 @@ function toRowValues(row) {
     numberCell(row.overtimeHours),
     numberCell(row.lateMinutes),
     numberCell(row.undertimeMinutes),
-    row.activities,
-    row.remarks,
+    safeTextCell(row.activities),
+    safeTextCell(row.remarks),
   ];
 }
 
-function applyCellStyle(ws, address, style) {
-  if (!ws[address]) return;
-  const current = ws[address].s || {};
-  ws[address].s = {
-    ...current,
-    ...style,
-    alignment: { ...(current.alignment || {}), ...(style.alignment || {}) },
-  };
-}
-
-export function buildDTRExcelBlob({ sheet, profile, year }) {
+export async function buildDTRExcelBlob({ sheet, profile, year }) {
   const data = [
     ['DAILY TIME RECORD'],
     ['Civil Service Form No. 48'],
@@ -68,30 +70,30 @@ export function buildDTRExcelBlob({ sheet, profile, year }) {
     hoursCell(sheet.totals.totalOvertime),
   ]);
 
-  const ws = XLSX.utils.aoa_to_sheet(data);
-  ws['!cols'] = [
-    { wch: 5 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 },
-    { wch: 14 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 40 }, { wch: 20 },
+  const workbook = new ExcelJS.Workbook();
+  const monthShort = String(sheet.monthLabel || '').split(' ')[0].slice(0, 3);
+  const ws = workbook.addWorksheet(`DTR ${monthShort} ${year}`);
+  ws.columns = [
+    { width: 5 }, { width: 10 }, { width: 10 }, { width: 10 }, { width: 10 },
+    { width: 10 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 14 },
+    { width: 40 }, { width: 20 },
   ];
-  ws['!margins'] = { left: 0.25, right: 0.25, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 };
-  ws['!pageSetup'] = { paperSize: 9, orientation: 'portrait', fitToWidth: 1, fitToHeight: 0 };
+  ws.addRows(data);
 
-  const { e: lastRow } = XLSX.utils.decode_range(ws['!ref']);
-  for (let row = HEADER_ROW_COUNT; row <= lastRow; row += 1) {
-    const address = (column) => XLSX.utils.encode_cell({ r: row, c: column });
-    applyCellStyle(ws, address(DAY_NAME_COLUMN), { alignment: { horizontal: 'left', wrapText: true } });
-    applyCellStyle(ws, address(ACTIVITIES_COLUMN), {
-      alignment: { horizontal: 'left', vertical: 'top', wrapText: true },
-    });
-    [HOURS_COLUMN, OVERTIME_COLUMN, LATE_COLUMN, UNDERTIME_COLUMN].forEach(column => {
-      applyCellStyle(ws, address(column), { alignment: { horizontal: 'right' } });
-    });
+  // Body rows start right below the header row (1-based sheet rows).
+  for (let rowNumber = HEADER_ROW_COUNT + 1; rowNumber <= data.length; rowNumber += 1) {
+    const row = ws.getRow(rowNumber);
+    row.getCell(DAY_NAME_COLUMN + 1).alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+    row.getCell(ACTIVITIES_COLUMN + 1).alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+    for (const column of [HOURS_COLUMN, OVERTIME_COLUMN, LATE_COLUMN, UNDERTIME_COLUMN]) {
+      row.getCell(column + 1).alignment = { horizontal: 'right' };
+    }
   }
 
-  const wb = XLSX.utils.book_new();
-  const monthShort = String(sheet.monthLabel || '').split(' ')[0].slice(0, 3);
-  XLSX.utils.book_append_sheet(wb, ws, `DTR ${monthShort} ${year}`);
-  const buffer = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  ws.pageMargins = { left: 0.25, right: 0.25, top: 0.5, bottom: 0.5, header: 0.2, footer: 0.2 };
+  ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+
+  const buffer = await workbook.xlsx.writeBuffer();
   return new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });

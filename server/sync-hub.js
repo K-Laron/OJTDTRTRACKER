@@ -2,7 +2,14 @@ import { bumpResourceVersions } from './resource-version.js';
 
 let clients = [];
 
+// Per-user cap. One browser tab needs one stream; unbounded streams are
+// a cheap way to pin server memory open.
+export const MAX_SYNC_CLIENTS_PER_USER = 5;
+
 export function addSyncClient(userId, res) {
+  const existing = clients.filter((c) => c.userId === userId).length;
+  if (existing >= MAX_SYNC_CLIENTS_PER_USER) return null;
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -27,5 +34,11 @@ export function notifyClients(userId, resources = ['entries', 'holidays', 'confi
   const payload = JSON.stringify({ type: 'update', resources, ...(changes ? { changes } : {}) });
   clients
     .filter((c) => c.userId === userId)
-    .forEach((client) => client.res.write(`data: ${payload}\n\n`));
+    .forEach((client) => {
+      try {
+        client.res.write(`data: ${payload}\n\n`);
+      } catch {
+        clients = clients.filter((c) => c !== client);
+      }
+    });
 }

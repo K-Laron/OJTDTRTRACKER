@@ -61,7 +61,9 @@ export function mount() {
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const user = document.getElementById('auth-user').value.trim();
-    const pass = document.getElementById('auth-pass').value.trim();
+    // Passwords are not trimmed. Leading or trailing spaces are part of
+    // the credential, and the server does not trim either.
+    const pass = document.getElementById('auth-pass').value;
     const submitBtn = document.getElementById('auth-submit');
 
     if (!user || !pass) {

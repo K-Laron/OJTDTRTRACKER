@@ -24,6 +24,15 @@ test('failed attempts accumulate per client and username', () => {
   assert.equal(isAuthLimited(request, username), false);
 });
 
+test('rotating usernames still hits the per-IP limit', () => {
+  const request = req('10.0.0.12');
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    recordAuthFailure(request, `spray-${attempt}`);
+  }
+  assert.equal(isAuthLimited(request, 'never-tried-before'), true);
+  assert.equal(isAuthLimited(req('10.0.0.13'), 'never-tried-before'), false);
+});
+
 test('usernames are tracked case-insensitively', () => {
   const request = req('10.0.0.11');
   recordAuthFailure(request, 'MixedCase');

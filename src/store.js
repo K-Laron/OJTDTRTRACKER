@@ -461,28 +461,81 @@ class Store {
     return apiRequest(path, options, logoutOn401 ? { on401: () => this.logout() } : undefined);
   }
 
+  _handleSyncMessage(data) {
+    if (data?.type !== 'update') return;
+    if (this._consumeLocalSyncSkip()) return;
+    const resources = Array.isArray(data.resources) && data.resources.length
+      ? data.resources
+      : ['entries', 'holidays', 'config'];
+    // Delta payloads apply locally with zero requests. During hydration
+    // init may discard state, so fall back to a full refresh there.
+    if (data.changes && !this.isHydrating) {
+      this._applyDelta(data.changes);
+      return;
+    }
+    this._scheduleServerRefresh(resources);
+  }
+
+  // fetch-based SSE reader. EventSource cannot send auth headers, which
+  // forced the token into the URL. Reconnects with a short pause until
+  // stopPolling aborts, a 401 arrives, or the signed-in user changes.
   startPolling() {
-    if (!this.userId || !this.authToken || this.evtSource) return;
-    const syncQuery = new URLSearchParams({ userId: this.userId, authToken: this.authToken });
-    this.evtSource = new EventSource(`${API_BASE}/sync?${syncQuery}`);
-    this.evtSource.onmessage = async (e) => {
-      const data = JSON.parse(e.data);
-      if (data.type === 'update') {
-        if (this._consumeLocalSyncSkip()) {
-          return;
+    if (!this.userId || !this.authToken || this._syncAbort) return;
+    const controller = new AbortController();
+    this._syncAbort = controller;
+    const { signal } = controller;
+
+    const run = async () => {
+      while (!signal.aborted) {
+        try {
+          const res = await fetch(`${API_BASE}/sync`, {
+            headers: this.getAuthHeaders(),
+            signal,
+          });
+          if (res.status === 401) break;
+          if (!res.ok || !res.body) throw new Error(`Sync stream failed (${res.status})`);
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let boundary = buffer.indexOf('\n\n');
+            while (boundary !== -1) {
+              const block = buffer.slice(0, boundary);
+              buffer = buffer.slice(boundary + 2);
+              const dataLines = block
+                .split('\n')
+                .filter(line => line.startsWith('data:'))
+                .map(line => line.slice(5).trim());
+              if (dataLines.length) {
+                try {
+                  this._handleSyncMessage(JSON.parse(dataLines.join('\n')));
+                } catch {
+                  // Ignore a malformed event instead of dropping the stream.
+                }
+              }
+              boundary = buffer.indexOf('\n\n');
+            }
+          }
+        } catch (err) {
+          if (signal.aborted) break;
+          console.error('Real-time sync error, reconnecting:', err);
         }
-        const resources = Array.isArray(data.resources) && data.resources.length
-          ? data.resources
-          : ['entries', 'holidays', 'config'];
-        // Delta payloads apply locally with zero requests. During hydration
-        // init may discard state, so fall back to a full refresh there.
-        if (data.changes && !this.isHydrating) {
-          this._applyDelta(data.changes);
-          return;
+        if (!signal.aborted) {
+          await new Promise(resolve => setTimeout(resolve, 2000));
         }
-        this._scheduleServerRefresh(resources);
       }
+      if (this._syncAbort === controller) this._syncAbort = null;
     };
+    void run();
+  }
+
+  stopPolling() {
+    this._syncAbort?.abort();
+    this._syncAbort = null;
   }
 
 
@@ -501,11 +554,20 @@ class Store {
   }
 
   async changePassword(currentPassword, newPassword) {
-    return this._request("/auth/change-password", {
+    const result = await this._request("/auth/change-password", {
       method: "POST",
       headers: { ...this.getAuthHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify({ currentPassword, newPassword }),
     });
+    // The server rotates the session token on password change. Adopt the
+    // replacement so this tab stays signed in while other copies die.
+    if (result?.authToken) {
+      this.authToken = result.authToken;
+      try { localStorage.setItem('dtr_auth_token', result.authToken); } catch {}
+      this.stopPolling();
+      this.startPolling();
+    }
+    return result;
   }
 
     async register(username, password) {
@@ -533,6 +595,20 @@ class Store {
   }
 
   logout() {
+    // Revoke the server-side session first. Local cleanup runs either
+    // way, and a 401 from an already-dead token is ignored.
+    if (this.userId && this.authToken && !this._loggingOut) {
+      this._loggingOut = true;
+      try {
+        fetch(`${API_BASE}/auth/logout`, {
+          method: 'POST',
+          headers: this.getAuthHeaders(),
+        }).catch(() => {}).finally(() => { this._loggingOut = false; });
+      } catch {
+        this._loggingOut = false;
+      }
+    }
+    this.stopPolling();
     if (this._persistTimer) {
       clearTimeout(this._persistTimer);
       this._persistTimer = null;
@@ -546,7 +622,6 @@ class Store {
     localStorage.removeItem('dtr_user_id');
     localStorage.removeItem('dtr_username');
     localStorage.removeItem('dtr_auth_token');
-    if (this.evtSource) { this.evtSource.close(); this.evtSource = null; }
     this.state = structuredClone(DEFAULT_STATE);
     this.syncedHolidayYears = new Set();
     this.holidaySyncStartDate = null;

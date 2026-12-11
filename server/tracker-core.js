@@ -55,8 +55,12 @@ export {
   calculateUndertime,
 };
 
-function normalizeText(value) {
-  return value == null ? '' : String(value).trim();
+function normalizeText(value, maxLength = null, label = 'Text') {
+  const normalized = value == null ? '' : String(value).trim();
+  if (maxLength != null && normalized.length > maxLength) {
+    throw new ValidationError(`${label} must be ${maxLength} characters or fewer`);
+  }
+  return normalized;
 }
 
 function normalizeStatus(value, fallback = 'absent') {
@@ -94,6 +98,12 @@ function assertDate(value, label = 'Date') {
   if (Number.isNaN(parsed.getTime())) {
     throw new ValidationError(`${label} is invalid`);
   }
+  // JavaScript rolls overflow dates forward (2026-02-30 becomes Mar 2),
+  // so confirm the components round-trip before accepting the date.
+  const [year, month, day] = normalized.split('-').map(Number);
+  if (parsed.getFullYear() !== year || parsed.getMonth() + 1 !== month || parsed.getDate() !== day) {
+    throw new ValidationError(`${label} is invalid`);
+  }
   return normalized;
 }
 
@@ -112,11 +122,11 @@ export function normalizeSettings(settings = {}) {
   }
 
   return {
-    requiredHours: Math.max(1, Math.round(toNumber(settings.requiredHours, DEFAULT_SETTINGS.requiredHours))),
-    breakDuration: Math.max(0, Math.round(toNumber(settings.breakDuration, DEFAULT_SETTINGS.breakDuration))),
+    requiredHours: Math.min(100000, Math.max(1, Math.round(toNumber(settings.requiredHours, DEFAULT_SETTINGS.requiredHours)))),
+    breakDuration: Math.min(1440, Math.max(0, Math.round(toNumber(settings.breakDuration, DEFAULT_SETTINGS.breakDuration)))),
     expectedTimeIn,
     expectedTimeOut,
-    weeklyTarget: Math.max(1, Math.round(toNumber(settings.weeklyTarget, DEFAULT_SETTINGS.weeklyTarget))),
+    weeklyTarget: Math.min(168, Math.max(1, Math.round(toNumber(settings.weeklyTarget, DEFAULT_SETTINGS.weeklyTarget)))),
     autoBackup: ['off', 'weekly', 'monthly'].includes(settings.autoBackup) ? settings.autoBackup : DEFAULT_SETTINGS.autoBackup,
     lastBackupDate,
     notificationsEnabled: Boolean(settings.notificationsEnabled),
@@ -128,18 +138,18 @@ export function normalizeSettings(settings = {}) {
 
 export function normalizeProfile(profile = {}) {
   return {
-    name: normalizeText(profile.name),
-    department: normalizeText(profile.department),
-    school: normalizeText(profile.school),
-    supervisor: normalizeText(profile.supervisor),
-    position: normalizeText(profile.position) || 'OJT Trainee',
+    name: normalizeText(profile.name, 200, 'Name'),
+    department: normalizeText(profile.department, 200, 'Department'),
+    school: normalizeText(profile.school, 200, 'School'),
+    supervisor: normalizeText(profile.supervisor, 200, 'Supervisor'),
+    position: normalizeText(profile.position, 200, 'Position') || 'OJT Trainee',
     startDate: profile.startDate ? assertDate(profile.startDate, 'Start Date') : '',
   };
 }
 
 export function sanitizeHoliday(input = {}) {
   const date = assertDate(input.date, 'Holiday date');
-  const name = normalizeText(input.name);
+  const name = normalizeText(input.name, 200, 'Holiday name');
   const type = normalizeText(input.type) || 'holiday';
   const source = normalizeText(input.source) || 'manual';
 
@@ -264,7 +274,7 @@ function sanitizeEntryWithEffectiveSettings(input = {}, effectiveSettings, { exi
   } : {};
 
   const merged = { ...base, ...input };
-  const id = normalizeText(merged.id);
+  const id = normalizeText(merged.id, 128, 'Entry id');
   if (requireId && !id) {
     throw new ValidationError('Entry id is required');
   }
@@ -308,9 +318,11 @@ function sanitizeEntryWithEffectiveSettings(input = {}, effectiveSettings, { exi
     amTimeOut,
     pmTimeIn,
     pmTimeOut,
-    remarks: normalizeText(merged.remarks),
-    activities: normalizeText(merged.activities),
-    createdAt: merged.createdAt || now || new Date().toISOString(),
+    remarks: normalizeText(merged.remarks, 500, 'Remarks'),
+    activities: normalizeText(merged.activities, 10000, 'Activities'),
+    // Only an existing entry keeps its stored timestamp. Client input
+    // never sets createdAt, so forged backdated rows are impossible.
+    createdAt: existingEntry?.createdAt || now || new Date().toISOString(),
   };
 
   const schedule = getScheduledWorkWindow(date, effectiveSettings || DEFAULT_SETTINGS);
@@ -360,11 +372,17 @@ export function sanitizeImportPayload(payload = {}) {
   if (payload.holidays != null && !Array.isArray(payload.holidays)) {
     throw new ValidationError('Holidays must be an array');
   }
+  if ((payload.entries || []).length > 10000) {
+    throw new ValidationError('Import has too many entries');
+  }
+  if ((payload.holidays || []).length > 5000) {
+    throw new ValidationError('Import has too many holidays');
+  }
 
   for (const rawEntry of payload.entries || []) {
     const entry = sanitizeEntryWithEffectiveSettings(rawEntry, settings, { requireId: true });
     if (entryIds.has(entry.id)) {
-      throw new ValidationError(`Duplicate entry id: ${entry.id}`);
+      throw new ValidationError('Duplicate entry id in import');
     }
     if (entryDates.has(entry.date)) {
       throw new ValidationError(`Duplicate entry date: ${entry.date}`);

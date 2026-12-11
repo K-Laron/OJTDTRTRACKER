@@ -539,3 +539,33 @@ test('calculateCompletionForecast excludes holidays supplied by the caller', () 
   assert.deepEqual(forecast.excludedDates, [{ date: '2026-04-07', status: 'holiday' }]);
   assert.equal(forecast.estimatedDate, '2026-04-09');
 });
+
+test('sanitizeEntry rejects overflow calendar dates', () => {
+  assert.throws(() => sanitizeEntry({
+    id: 'entry-feb30',
+    date: '2026-02-30',
+    status: 'present',
+    amTimeIn: '08:00',
+  }, DEFAULT_SETTINGS), /Entry date is invalid/);
+});
+
+test('sanitizeEntry ignores a client-supplied createdAt', () => {
+  const entry = sanitizeEntry({
+    id: 'entry-forged',
+    date: '2026-04-01',
+    status: 'present',
+    amTimeIn: '08:00',
+    createdAt: '1999-01-01T00:00:00.000Z',
+  }, DEFAULT_SETTINGS, { now: '2026-04-01T00:00:00.000Z' });
+  assert.equal(entry.createdAt, '2026-04-01T00:00:00.000Z');
+});
+
+test('sanitizeEntry rejects overlong free text', () => {
+  assert.throws(() => sanitizeEntry({
+    id: 'entry-long',
+    date: '2026-04-01',
+    status: 'present',
+    amTimeIn: '08:00',
+    activities: 'x'.repeat(10001),
+  }, DEFAULT_SETTINGS), /Activities must be 10000 characters or fewer/);
+});

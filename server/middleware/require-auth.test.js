@@ -87,7 +87,7 @@ test('requireAuth passes and sets req.userId when token matches', async () => {
   const validToken = 'valid-session-token-999';
   const findMock = mock.method(User, 'findById', (id) => ({
     select() { return this; },
-    lean: async () => ({ _id: id, authTokenHash: hashAuthToken(validToken) }),
+    lean: async () => ({ _id: id, authTokenHash: hashAuthToken(validToken), authTokenCreatedAt: new Date() }),
   }));
 
   const req = { headers: { 'x-user-id': 'user456', 'x-auth-token': validToken } };
@@ -123,20 +123,21 @@ test('requireAuth forwards unexpected database errors to next', async () => {
   }
 });
 
-test('isAuthTokenExpired detects tokens past the 30-day window', () => {
+test('isAuthTokenExpired detects tokens past the 7-day window', () => {
   const now = Date.now();
-  const twentyDaysAgo = new Date(now - 20 * 24 * 60 * 60 * 1000);
-  const thirtyOneDaysAgo = new Date(now - 31 * 24 * 60 * 60 * 1000);
+  const sixDaysAgo = new Date(now - 6 * 24 * 60 * 60 * 1000);
+  const eightDaysAgo = new Date(now - 8 * 24 * 60 * 60 * 1000);
 
-  assert.equal(isAuthTokenExpired(twentyDaysAgo, now), false);
-  assert.equal(isAuthTokenExpired(thirtyOneDaysAgo, now), true);
-  assert.equal(isAuthTokenExpired(null, now), false);
-  assert.equal(isAuthTokenExpired('invalid-date', now), false);
+  assert.equal(isAuthTokenExpired(sixDaysAgo, now), false);
+  assert.equal(isAuthTokenExpired(eightDaysAgo, now), true);
+  // A token with no usable issue time cannot prove it is fresh.
+  assert.equal(isAuthTokenExpired(null, now), true);
+  assert.equal(isAuthTokenExpired('invalid-date', now), true);
 });
 
 test('requireAuth rejects expired session tokens with 401 Session expired', async () => {
   const token = 'expired-token-123';
-  const thirtyOneDaysAgo = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+  const thirtyOneDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
   const findMock = mock.method(User, 'findById', (id) => ({
     select() { return this; },
     lean: async () => ({

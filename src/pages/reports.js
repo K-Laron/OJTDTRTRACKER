@@ -1,5 +1,5 @@
 import { store } from '../store.js';
-import { closeModal, fmtDate, fmtHours, fmtMinutes, fmtTimeStr, MONTHS, openModal, toast, ICONS, requestRender } from '../utils.js';
+import { closeModal, fmtDate, fmtHours, fmtMinutes, fmtTimeStr, MONTHS, openModal, toast, ICONS, requestRender, escapeHtml } from '../utils.js';
 
 let activeTab = 'overview';
 let auditEvents = [];
@@ -49,7 +49,7 @@ function renderOverview() {
     </div>
     <div class="card">
       <div class="card-header"><h3>Data Quality</h3></div>
-      ${alerts.length ? `<div class="progress-details">${alerts.slice(0, 8).map(alert => `<div class="detail-row"><span class="detail-label">${fmtDate(alert.date)}</span><span class="detail-value">${alert.message}</span></div>`).join('')}</div>` : '<div class="empty-state"><h4>No current data-quality warnings</h4></div>'}
+      ${alerts.length ? `<div class="progress-details">${alerts.slice(0, 8).map(alert => `<div class="detail-row"><span class="detail-label">${fmtDate(alert.date)}</span><span class="detail-value">${escapeHtml(alert.message)}</span></div>`).join('')}</div>` : '<div class="empty-state"><h4>No current data-quality warnings</h4></div>'}
     </div>
   `;
 }
@@ -69,7 +69,7 @@ function renderSummaryPack() {
         <div class="detail-row"><span class="detail-label">Overtime</span><span class="detail-value">${fmtHours(pack.totalOvertime)}</span></div>
         <div class="detail-row"><span class="detail-label">Late</span><span class="detail-value">${fmtMinutes(pack.totalLate)}</span></div>
         <div class="detail-row"><span class="detail-label">Undertime</span><span class="detail-value">${fmtMinutes(pack.totalUndertime)}</span></div>
-        <div class="detail-row"><span class="detail-label">Narrative</span><span class="detail-value">${pack.narrative}</span></div>
+        <div class="detail-row"><span class="detail-label">Narrative</span><span class="detail-value">${escapeHtml(pack.narrative)}</span></div>
       </div>
     </div>
     <div class="card-grid card-grid-2 mb-6">
@@ -81,7 +81,7 @@ function renderSummaryPack() {
       </div>
       <div class="card">
         <div class="card-header"><h3>Activity Highlights</h3></div>
-        ${pack.highlights.length ? `<div class="progress-details">${pack.highlights.map(item => `<div class="detail-row"><span class="detail-label">${item.activity}</span><span class="detail-value">${item.count}</span></div>`).join('')}</div>` : '<div class="empty-state"><h4>No recurring activities yet</h4></div>'}
+        ${pack.highlights.length ? `<div class="progress-details">${pack.highlights.map(item => `<div class="detail-row"><span class="detail-label">${escapeHtml(item.activity)}</span><span class="detail-value">${item.count}</span></div>`).join('')}</div>` : '<div class="empty-state"><h4>No recurring activities yet</h4></div>'}
       </div>
     </div>
   `;
@@ -162,7 +162,7 @@ function renderActivity() {
   }
 
   if (auditError) {
-    return `<div class="card"><div class="empty-state"><h4>Activity unavailable</h4><p>${auditError}</p></div></div>`;
+    return `<div class="card"><div class="empty-state"><h4>Activity unavailable</h4><p>${escapeHtml(auditError)}</p></div></div>`;
   }
 
   if (!auditEvents.length) {
@@ -178,9 +178,9 @@ function renderActivity() {
           <tbody>
             ${auditEvents.map((event, index) => `<tr>
               <td>${formatAuditTimestamp(event.ts)}</td>
-              <td>${event.entity || '--'}</td>
-              <td>${event.action || '--'}</td>
-              <td>${getAuditDetails(event)}</td>
+              <td>${escapeHtml(event.entity || '--')}</td>
+              <td>${escapeHtml(event.action || '--')}</td>
+              <td>${escapeHtml(getAuditDetails(event))}</td>
               <td>
                 <div class="table-actions">
                   <button class="btn-icon btn-audit-view" data-index="${index}" title="View">${ICONS.document}</button>
@@ -238,8 +238,8 @@ function renderSnapshotDetails(snapshot, entity) {
         <div class="detail-row"><span class="detail-label">AM</span><span class="detail-value">${fmtTimeStr(snapshot.amTimeIn)} - ${fmtTimeStr(snapshot.amTimeOut)}</span></div>
         <div class="detail-row"><span class="detail-label">PM</span><span class="detail-value">${fmtTimeStr(snapshot.pmTimeIn)} - ${fmtTimeStr(snapshot.pmTimeOut)}</span></div>
         <div class="detail-row"><span class="detail-label">Hours</span><span class="detail-value">${snapshot.hoursRendered != null ? fmtHours(snapshot.hoursRendered) : '--'}</span></div>
-        <div class="detail-row"><span class="detail-label">Activities</span><span class="detail-value">${snapshot.activities || '--'}</span></div>
-        <div class="detail-row"><span class="detail-label">Remarks</span><span class="detail-value">${snapshot.remarks || '--'}</span></div>
+        <div class="detail-row"><span class="detail-label">Activities</span><span class="detail-value">${escapeHtml(snapshot.activities || '--')}</span></div>
+        <div class="detail-row"><span class="detail-label">Remarks</span><span class="detail-value">${escapeHtml(snapshot.remarks || '--')}</span></div>
       </div>
     `;
   }
@@ -248,8 +248,8 @@ function renderSnapshotDetails(snapshot, entity) {
     return `
       <div class="progress-details">
         <div class="detail-row"><span class="detail-label">Date</span><span class="detail-value">${fmtDate(snapshot.date)}</span></div>
-        <div class="detail-row"><span class="detail-label">Name</span><span class="detail-value">${snapshot.name}</span></div>
-        <div class="detail-row"><span class="detail-label">Type</span><span class="detail-value">${snapshot.type}</span></div>
+        <div class="detail-row"><span class="detail-label">Name</span><span class="detail-value">${escapeHtml(snapshot.name)}</span></div>
+        <div class="detail-row"><span class="detail-label">Type</span><span class="detail-value">${escapeHtml(snapshot.type)}</span></div>
       </div>
     `;
   }
@@ -257,8 +257,8 @@ function renderSnapshotDetails(snapshot, entity) {
   if (entity === 'config') {
     return `
       <div class="progress-details">
-        <div class="detail-row"><span class="detail-label">Profile</span><span class="detail-value">${snapshot.profile?.name || '--'}</span></div>
-        <div class="detail-row"><span class="detail-label">Theme</span><span class="detail-value">${snapshot.theme || '--'}</span></div>
+        <div class="detail-row"><span class="detail-label">Profile</span><span class="detail-value">${escapeHtml(snapshot.profile?.name || '--')}</span></div>
+        <div class="detail-row"><span class="detail-label">Theme</span><span class="detail-value">${escapeHtml(snapshot.theme || '--')}</span></div>
         <div class="detail-row"><span class="detail-label">Expected Time In</span><span class="detail-value">${fmtTimeStr(snapshot.settings?.expectedTimeIn)}</span></div>
         <div class="detail-row"><span class="detail-label">Expected Time Out</span><span class="detail-value">${fmtTimeStr(snapshot.settings?.expectedTimeOut)}</span></div>
         <div class="detail-row"><span class="detail-label">Required Hours</span><span class="detail-value">${snapshot.settings?.requiredHours ?? '--'}</span></div>
@@ -271,13 +271,13 @@ function renderSnapshotDetails(snapshot, entity) {
       <div class="progress-details">
         <div class="detail-row"><span class="detail-label">Entries</span><span class="detail-value">${snapshot.entries?.length ?? 0}</span></div>
         <div class="detail-row"><span class="detail-label">Holidays</span><span class="detail-value">${snapshot.holidays?.length ?? 0}</span></div>
-        <div class="detail-row"><span class="detail-label">Profile</span><span class="detail-value">${snapshot.profile?.name || '--'}</span></div>
-        <div class="detail-row"><span class="detail-label">Theme</span><span class="detail-value">${snapshot.theme || '--'}</span></div>
+        <div class="detail-row"><span class="detail-label">Profile</span><span class="detail-value">${escapeHtml(snapshot.profile?.name || '--')}</span></div>
+        <div class="detail-row"><span class="detail-label">Theme</span><span class="detail-value">${escapeHtml(snapshot.theme || '--')}</span></div>
       </div>
     `;
   }
 
-  return `<pre style="white-space:pre-wrap">${JSON.stringify(snapshot, null, 2)}</pre>`;
+  return `<pre style="white-space:pre-wrap">${escapeHtml(JSON.stringify(snapshot, null, 2))}</pre>`;
 }
 
 async function restoreAuditVersion(event, version) {
@@ -313,9 +313,9 @@ function renderAuditPreview(event) {
     <div class="modal-body">
       <div class="progress-details">
         <div class="detail-row"><span class="detail-label">When</span><span class="detail-value">${formatAuditTimestamp(event.ts)}</span></div>
-        <div class="detail-row"><span class="detail-label">Entity</span><span class="detail-value">${event.entity || '--'}</span></div>
-        <div class="detail-row"><span class="detail-label">Action</span><span class="detail-value">${event.action || '--'}</span></div>
-        ${event.meta?.mergedFields?.length ? `<div class="detail-row"><span class="detail-label">Merged Fields</span><span class="detail-value">${event.meta.mergedFields.join(', ')}</span></div>` : ''}
+        <div class="detail-row"><span class="detail-label">Entity</span><span class="detail-value">${escapeHtml(event.entity || '--')}</span></div>
+        <div class="detail-row"><span class="detail-label">Action</span><span class="detail-value">${escapeHtml(event.action || '--')}</span></div>
+        ${event.meta?.mergedFields?.length ? `<div class="detail-row"><span class="detail-label">Merged Fields</span><span class="detail-value">${escapeHtml(event.meta.mergedFields.join(', '))}</span></div>` : ''}
         ${typeof event.meta?.transactional === 'boolean' ? `<div class="detail-row"><span class="detail-label">Transactional</span><span class="detail-value">${event.meta.transactional ? 'Yes' : 'No'}</span></div>` : ''}
       </div>
       ${renderSnapshotBlock('Before', event.before, event.entity)}
