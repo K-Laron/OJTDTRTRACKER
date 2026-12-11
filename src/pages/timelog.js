@@ -7,7 +7,6 @@ import {
   getDayName,
   getCurrentDate,
   getCurrentTime,
-  getDaysInMonth,
   toast,
   openModal,
   closeModal,
@@ -19,20 +18,12 @@ import {
   formatOvertimeDuration,
   ICONS,
   fmtTimeStr,
-  requestRender,
 } from '../utils.js';
 
 const PAGE_SIZE = 50;
 
 let filterMonth = '';
 let currentPage = 1;
-let visibleEntries = null;
-let visibleEntriesKey = '';
-let visibleEntriesVersion = -1;
-let visibleEntriesMeta = { page: 1, limit: PAGE_SIZE, total: 0, hasMore: false };
-let visibleEntriesLoading = false;
-let visibleEntriesError = '';
-let visibleEntriesRequestId = 0;
 let availableMonthsCache = [];
 let availableMonthsVersion = -1;
 let selectedDates = new Set();
@@ -345,27 +336,6 @@ async function saveEntry(id = null) {
   }
 }
 
-function getMonthBounds(monthValue) {
-  if (!monthValue) return { dateFrom: undefined, dateTo: undefined };
-  const [year, month] = monthValue.split('-').map(Number);
-  return {
-    dateFrom: `${year}-${String(month).padStart(2, '0')}-01`,
-    dateTo: `${year}-${String(month).padStart(2, '0')}-${String(getDaysInMonth(year, month - 1)).padStart(2, '0')}`,
-  };
-}
-
-function getVisibleEntriesKey() {
-  return `${store.userId || 'guest'}:${filterMonth || 'all'}:${currentPage}`;
-}
-
-function invalidateVisibleEntries() {
-  visibleEntries = null;
-  visibleEntriesKey = '';
-  visibleEntriesVersion = -1;
-  visibleEntriesMeta = { page: 1, limit: PAGE_SIZE, total: 0, hasMore: false };
-  visibleEntriesError = '';
-}
-
 function parseFilterMonth(value) {
   if (!value) return null;
   const [year, month] = value.split('-').map(Number);
@@ -396,6 +366,8 @@ function getLocalFilteredEntries() {
 
 function getFallbackVisibleState() {
   const entries = getLocalFilteredEntries();
+  const totalPages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+  if (currentPage > totalPages) currentPage = totalPages;
   const start = (currentPage - 1) * PAGE_SIZE;
   const items = entries.slice(start, start + PAGE_SIZE);
   return {
@@ -407,70 +379,11 @@ function getFallbackVisibleState() {
   };
 }
 
+// The store already holds every entry (init loads them all), so the visible
+// page is sliced locally. Fetching a server page here duplicated that data
+// and cost a request on mount and after every mutation.
 function getVisibleState() {
-  if (visibleEntries && visibleEntriesKey === getVisibleEntriesKey() && visibleEntriesVersion === store.getResourceVersion('entries')) {
-    return { items: visibleEntries, ...visibleEntriesMeta };
-  }
   return getFallbackVisibleState();
-}
-
-async function loadVisibleEntries(force = false) {
-  if (!store.userId) return;
-
-  const key = getVisibleEntriesKey();
-  if (!force && visibleEntries && visibleEntriesKey === key && visibleEntriesVersion === store.getResourceVersion('entries')) {
-    return;
-  }
-
-  visibleEntriesLoading = true;
-  visibleEntriesError = '';
-  const requestId = ++visibleEntriesRequestId;
-  requestRender();
-
-  try {
-    const { dateFrom, dateTo } = getMonthBounds(filterMonth);
-    const result = await store.fetchEntries({
-      dateFrom,
-      dateTo,
-      page: currentPage,
-      limit: PAGE_SIZE,
-    });
-    if (requestId !== visibleEntriesRequestId) return;
-
-    const items = Array.isArray(result) ? result : (result.items || []);
-    const page = Number.isFinite(result?.page) ? result.page : currentPage;
-    const limit = Number.isFinite(result?.limit) ? result.limit : PAGE_SIZE;
-    const total = Number.isFinite(result?.total) ? result.total : items.length;
-    const totalPages = Math.max(1, Math.ceil(total / limit));
-
-    if (page > totalPages) {
-      currentPage = totalPages;
-      invalidateVisibleEntries();
-      void loadVisibleEntries(true);
-      return;
-    }
-
-    visibleEntries = items;
-    visibleEntriesKey = key;
-    visibleEntriesVersion = store.getResourceVersion('entries');
-    visibleEntriesMeta = {
-      page,
-      limit,
-      total,
-      hasMore: Boolean(result?.hasMore),
-    };
-  } catch (err) {
-    if (requestId !== visibleEntriesRequestId) return;
-    visibleEntries = null;
-    visibleEntriesKey = '';
-    visibleEntriesVersion = -1;
-    visibleEntriesError = err.message || 'Failed to load visible entries';
-  } finally {
-    if (requestId === visibleEntriesRequestId) {
-      visibleEntriesLoading = false;
-      requestRender();
-    }
-  }
 }
 
 function renderMonthOptions() {
@@ -486,9 +399,7 @@ function renderTableSection() {
   const totalPages = Math.max(1, Math.ceil(Math.max(total, 1) / limit));
   const start = total ? ((page - 1) * limit) + 1 : 0;
   const end = total ? Math.min(total, start + items.length - 1) : 0;
-  const statusMessage = visibleEntriesLoading
-    ? '<div class="mt-4 text-muted" style="font-size:0.85rem">Loading current page...</div>'
-    : (visibleEntriesError ? `<div class="mt-4 text-muted" style="font-size:0.85rem;color:var(--danger)">${visibleEntriesError}. Showing local data.</div>` : '');
+  const statusMessage = '';
 
   if (!items.length) {
     return `
@@ -668,18 +579,14 @@ function bindTimelogEvents(root) {
     const prevPageButton = target.closest('#btn-prev-page');
     if (prevPageButton && currentPage > 1) {
       currentPage -= 1;
-      invalidateVisibleEntries();
       refreshTimelog(root);
-      void loadVisibleEntries(true);
       return;
     }
 
     const nextPageButton = target.closest('#btn-next-page');
     if (nextPageButton && !nextPageButton.disabled) {
       currentPage += 1;
-      invalidateVisibleEntries();
       refreshTimelog(root);
-      void loadVisibleEntries(true);
       return;
     }
 
@@ -762,9 +669,7 @@ function bindTimelogEvents(root) {
     if (element instanceof HTMLSelectElement && element.id === 'filter-month') {
       filterMonth = element.value;
       currentPage = 1;
-      invalidateVisibleEntries();
       refreshTimelog(root);
-      void loadVisibleEntries(true);
       return;
     }
 
@@ -810,14 +715,10 @@ export function mount(container) {
   const root = getRoot(container);
   if (!root) return;
   bindTimelogEvents(root);
-  void loadVisibleEntries();
 }
 
 export function update(container) {
   const root = getRoot(container);
   if (!root) return;
   refreshTimelog(root);
-  if (!visibleEntriesLoading && (visibleEntriesKey !== getVisibleEntriesKey() || visibleEntriesVersion !== store.getResourceVersion('entries'))) {
-    void loadVisibleEntries(true);
-  }
 }

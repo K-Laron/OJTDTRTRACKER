@@ -1,7 +1,7 @@
 import { signOffMonth, retractMonthSignOff, getMonthSignOff } from './lib/store-signoff.js';
 import { getScheduledNonWorkingStatus, isScheduledWorkday } from '../shared/work-schedule.js';
 import { toLocalDateString } from '../shared/time.js';
-import { request as apiRequest } from './api/client.js';
+import { request as apiRequest, exportEtagMap, importEtagMap } from './api/client.js';
 import {
   ENTRY_STATUSES,
   NON_WORKING_STATUSES,
@@ -44,7 +44,6 @@ import {
   restoreStateSnapshot,
 } from './lib/store-data-transfer.js';
 import {
-  fetchAllEntries,
   refreshResources,
 } from './lib/store-sync.js';
 
@@ -73,7 +72,11 @@ const DEFAULT_STATE = {
 };
 
 const API_BASE = '/api';
-const INIT_PAGE_LIMIT = 500;
+// Local-first cache: the last synced state per user, persisted to
+// localStorage so a reload paints instantly from disk while the bootstrap
+// revalidates in the background (304 when nothing changed server-side).
+const LOCAL_CACHE_PREFIX = 'dtr_cache_v1_';
+const LOCAL_CACHE_SCHEMA = 1;
 function getYearMonthKey(year, month) {
   return `${year}-${String(month + 1).padStart(2, '0')}`;
 }
@@ -128,13 +131,18 @@ class Store {
     this.trendDataCache = null;
     this.trendDataCacheVersion = -1;
     this.pendingLocalSyncSkips = 0;
+    this._persistTimer = null;
+    this._persistIdle = false;
+    this._loadedFromCache = false;
     this.syncInFlight = null;
     this.syncQueued = new Set();
     this.syncedHolidayYears = new Set();
+    this.holidaySyncStartDate = null;
     this.userId = localStorage.getItem('dtr_user_id') || null;
     this.username = localStorage.getItem('dtr_username') || null;
     this.authToken = localStorage.getItem('dtr_auth_token') || null;
     if (this.userId && this.authToken) {
+      this._loadedFromCache = this._loadLocalCache();
       this.init();
       this.startPolling();
     } else if (this.userId) {
@@ -152,13 +160,73 @@ class Store {
     };
   }
 
-  async _fetchAllEntries(headers, isCurrent) {
-    return fetchAllEntries({
-      request: (...args) => this._request(...args),
-      headers,
-      isCurrent,
-      pageLimit: INIT_PAGE_LIMIT,
-    });
+  _loadLocalCache() {
+    try {
+      const raw = localStorage.getItem(LOCAL_CACHE_PREFIX + this.userId);
+      if (!raw) return false;
+      const blob = JSON.parse(raw);
+      if (blob?.schema !== LOCAL_CACHE_SCHEMA || blob.userId !== this.userId) return false;
+      if (!Array.isArray(blob.entries) || !Array.isArray(blob.holidays)) return false;
+      this.state.entries = blob.entries;
+      this.state.holidays = blob.holidays;
+      this.state.profile = { ...DEFAULT_STATE.profile, ...(blob.profile || {}) };
+      this.state.settings = { ...DEFAULT_STATE.settings, ...(blob.settings || {}) };
+      this.state.signOffs = blob.signOffs || {};
+      this.state.theme = blob.theme || 'dark';
+      if (this.state.theme === 'light') document.body.className = 'light-theme';
+      this.holidaySyncStartDate = this.state.profile.startDate || '';
+      this.syncedHolidayYears = new Set(blob.holidays
+        .map(holiday => Number.parseInt(String(holiday?.date || '').slice(0, 4), 10))
+        .filter(year => Number.isInteger(year)));
+      importEtagMap(blob.etags);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _schedulePersist() {
+    if (!this.userId || !this.authToken) return;
+    if (this._persistTimer != null) {
+      if (this._persistIdle && globalThis.cancelIdleCallback) {
+        globalThis.cancelIdleCallback(this._persistTimer);
+      } else {
+        clearTimeout(this._persistTimer);
+      }
+      this._persistTimer = null;
+    }
+    // Defer the stringify/write to idle time so it never competes with the
+    // render that triggered it.
+    if (globalThis.requestIdleCallback) {
+      this._persistIdle = true;
+      this._persistTimer = globalThis.requestIdleCallback(() => this._persistLocalCache(), { timeout: 1000 });
+    } else {
+      this._persistIdle = false;
+      this._persistTimer = setTimeout(() => this._persistLocalCache(), 200);
+      this._persistTimer?.unref?.();
+    }
+  }
+
+  _persistLocalCache() {
+    this._persistTimer = null;
+    this._persistIdle = false;
+    if (!this.userId || !this.authToken) return;
+    try {
+      localStorage.setItem(LOCAL_CACHE_PREFIX + this.userId, JSON.stringify({
+        schema: LOCAL_CACHE_SCHEMA,
+        userId: this.userId,
+        savedAt: Date.now(),
+        entries: this.state.entries,
+        holidays: this.state.holidays,
+        profile: this.state.profile,
+        settings: this.state.settings,
+        theme: this.state.theme,
+        signOffs: this.state.signOffs,
+        etags: exportEtagMap(this.userId),
+      }));
+    } catch {
+      // Quota or unavailable storage: persistence is best-effort.
+    }
   }
 
   async init() {
@@ -166,22 +234,23 @@ class Store {
     const sequence = ++this.initSequence;
     const dataVersionAtStart = this.dataVersion;
     let applied = false;
-    this.isHydrating = true;
-    this._notify({ resources: ['hydration'], forceRender: true });
+    // With a local cache the app paints immediately from disk; bootstrap
+    // only revalidates in the background. Without one, show loading.
+    this.isHydrating = !this._loadedFromCache;
+    if (!this._loadedFromCache) {
+      this._notify({ resources: ['hydration'], forceRender: true });
+    }
     try {
       const headers = this.getAuthHeaders();
-      const isCurrent = () => sequence === this.initSequence && !!this.userId;
-      const [entries, holidays, config] = await Promise.all([
-        this._fetchAllEntries(headers, isCurrent),
-        this._request('/holidays', { headers }, { logoutOn401: true }),
-        this._request('/config', { headers }, { logoutOn401: true })
-      ]);
+      // Single-request bootstrap (entries + holidays + config). The client
+      // ETag cache revalidates it to a cached payload on reloads.
+      const boot = await this._request('/bootstrap', { headers }, { logoutOn401: true });
 
-      if (!entries || sequence !== this.initSequence || dataVersionAtStart !== this.dataVersion || !this.userId) {
+      if (!boot || !Array.isArray(boot.entries) || sequence !== this.initSequence || dataVersionAtStart !== this.dataVersion || !this.userId) {
         return;
       }
 
-      this._applyServerState(entries, holidays, config);
+      this._applyServerState(boot.entries, boot.holidays, boot.config);
       applied = true;
     } catch (e) {
       console.error('[Store] Failed to load data from server:', e);
@@ -201,6 +270,7 @@ class Store {
       forceRender: changes.forceRender === true,
     };
     this.listeners.forEach(fn => fn(this.state, normalizedChanges));
+    this._schedulePersist();
   }
 
   _invalidateEntryCaches() {
@@ -291,6 +361,7 @@ class Store {
       this.state.profile = { ...DEFAULT_STATE.profile, ...config.profile };
       this.state.settings = { ...DEFAULT_STATE.settings, ...config.settings };
       this.state.signOffs = config.signOffs || {};
+      this.holidaySyncStartDate = this.state.profile.startDate || '';
       const oldTheme = this.state.theme;
       this.state.theme = config.theme || 'dark';
       if (oldTheme !== this.state.theme) {
@@ -301,6 +372,56 @@ class Store {
 
     const markedResources = this._markResourcesChanged(changedResources);
     this._notify({ resources: markedResources });
+  }
+
+  // Apply an SSE delta ({entries, deletedEntries, holidays,
+  // deletedHolidays, config} from another tab's mutation) without any
+  // refetch. Deltas arriving mid-hydration fall back to a full refresh in
+  // the SSE handler, since init would otherwise discard partial state.
+  _applyDelta(changes) {
+    if (!changes || typeof changes !== 'object') return;
+    const changed = new Set();
+
+    if (Array.isArray(changes.entries) && changes.entries.length) {
+      let entries = this.state.entries;
+      for (const entry of changes.entries) {
+        if (entry && entry.date) entries = upsertEntryForDate(entries, entry);
+      }
+      this.state.entries = entries;
+      changed.add('entries');
+    }
+    if (Array.isArray(changes.deletedEntries) && changes.deletedEntries.length) {
+      const ids = new Set(changes.deletedEntries);
+      this.state.entries = this.state.entries.filter(entry => !ids.has(entry.id));
+      changed.add('entries');
+    }
+    if (Array.isArray(changes.holidays) && changes.holidays.length) {
+      const holidays = [...this.state.holidays];
+      for (const holiday of changes.holidays) {
+        if (!holiday?.date) continue;
+        const index = holidays.findIndex(item => item.date === holiday.date);
+        if (index === -1) holidays.push(holiday);
+        else holidays[index] = holiday;
+      }
+      this.state.holidays = holidays;
+      this.syncedHolidayYears = new Set(holidays
+        .map(holiday => Number.parseInt(String(holiday?.date || '').slice(0, 4), 10))
+        .filter(year => Number.isInteger(year)));
+      changed.add('holidays');
+    }
+    if (Array.isArray(changes.deletedHolidays) && changes.deletedHolidays.length) {
+      const dates = new Set(changes.deletedHolidays);
+      this.state.holidays = this.state.holidays.filter(holiday => !dates.has(holiday.date));
+      changed.add('holidays');
+    }
+
+    if (changed.size) {
+      const marked = this._markResourcesChanged([...changed]);
+      this._notify({ resources: marked });
+    }
+    if (changes.config) {
+      this._applyServerState(this.state.entries, this.state.holidays, changes.config, ['config']);
+    }
   }
 
   async _refreshFromServer() {
@@ -353,6 +474,12 @@ class Store {
         const resources = Array.isArray(data.resources) && data.resources.length
           ? data.resources
           : ['entries', 'holidays', 'config'];
+        // Delta payloads apply locally with zero requests. During hydration
+        // init may discard state, so fall back to a full refresh there.
+        if (data.changes && !this.isHydrating) {
+          this._applyDelta(data.changes);
+          return;
+        }
         this._scheduleServerRefresh(resources);
       }
     };
@@ -397,6 +524,7 @@ class Store {
     localStorage.setItem('dtr_username', name);
     localStorage.setItem('dtr_auth_token', authToken);
     this._markResourcesChanged(['auth']);
+    this._loadedFromCache = this._loadLocalCache();
     this.init();
     this.startPolling();
     // Trigger navigation and ensure re-render
@@ -405,6 +533,13 @@ class Store {
   }
 
   logout() {
+    if (this._persistTimer) {
+      clearTimeout(this._persistTimer);
+      this._persistTimer = null;
+    }
+    if (this.userId) {
+      try { localStorage.removeItem(LOCAL_CACHE_PREFIX + this.userId); } catch {}
+    }
     this.userId = null;
     this.username = null;
     this.authToken = null;
@@ -414,6 +549,7 @@ class Store {
     if (this.evtSource) { this.evtSource.close(); this.evtSource = null; }
     this.state = structuredClone(DEFAULT_STATE);
     this.syncedHolidayYears = new Set();
+    this.holidaySyncStartDate = null;
     document.body.className = '';
     this.isHydrating = false;
     this._markResourcesChanged(['entries', 'holidays', 'config', 'auth']);
@@ -425,16 +561,27 @@ class Store {
   async addEntry(entry) {
     entry.id = crypto.randomUUID();
     entry.createdAt = new Date().toISOString();
+    // Optimistic apply: paint instantly with client-provided fields, then
+    // reconcile with the server-recalculated document. Roll back on error.
+    this.state.entries = upsertEntryForDate(this.state.entries, { ...entry });
+    this._markResourcesChanged(['entries']);
+    this._notify({ resources: ['entries'] });
     this._queueLocalSyncSkip();
-    const newEntry = await this._request('/entries', {
-      method: 'POST',
-      headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify(entry)
-    }, { logoutOn401: true }).catch(err => {
+    let newEntry;
+    try {
+      newEntry = await this._request('/entries', {
+        method: 'POST',
+        headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(entry)
+      }, { logoutOn401: true });
+    } catch (err) {
       this._consumeLocalSyncSkip();
+      this.state.entries = this.state.entries.filter(e => e.id !== entry.id);
+      this._markResourcesChanged(['entries']);
+      this._notify({ resources: ['entries'] });
       throw err;
-    });
-    
+    }
+
     this.state.entries = upsertEntryForDate(this.state.entries, newEntry);
     this._markResourcesChanged(['entries']);
     this._notify({ resources: ['entries'] });
@@ -446,6 +593,11 @@ class Store {
     if (i === -1) return null;
     const previousEntry = structuredClone(this.state.entries[i]);
     this._pushUndo('update', previousEntry);
+    // Optimistic apply; reconciled with the server document on response,
+    // rolled back on failure, or replaced by the server copy on 409.
+    this.state.entries[i] = { ...this.state.entries[i], ...updates, id };
+    this._markResourcesChanged(['entries']);
+    this._notify({ resources: ['entries'] });
     this._queueLocalSyncSkip();
     let updatedEntry;
     try {
@@ -455,9 +607,11 @@ class Store {
         body: JSON.stringify({ ...updates, previousState: previousEntry })
       }, { logoutOn401: true });
     } catch (err) {
+      this._consumeLocalSyncSkip();
+      const index = this.state.entries.findIndex(e => e.id === id);
       if (err.status === 409 && err.data?.current) {
-        this._consumeLocalSyncSkip();
-        this.state.entries[i] = err.data.current;
+        if (index === -1) this.state.entries = upsertEntryForDate(this.state.entries, err.data.current);
+        else this.state.entries[index] = err.data.current;
         this._markResourcesChanged(['entries']);
         this._notify({ resources: ['entries'] });
         const conflictError = new Error('Entry changed elsewhere. Latest data was loaded.');
@@ -467,11 +621,15 @@ class Store {
         conflictError.serverChangedFields = err.data.serverChangedFields || [];
         throw conflictError;
       }
-      this._consumeLocalSyncSkip();
+      if (index !== -1) this.state.entries[index] = previousEntry;
+      this._markResourcesChanged(['entries']);
+      this._notify({ resources: ['entries'] });
       throw err;
     }
-    
-    this.state.entries[i] = updatedEntry;
+
+    const index = this.state.entries.findIndex(e => e.id === id);
+    if (index === -1) this.state.entries = upsertEntryForDate(this.state.entries, updatedEntry);
+    else this.state.entries[index] = updatedEntry;
     this._markResourcesChanged(['entries']);
     this._notify({ resources: ['entries'] });
     return updatedEntry;
@@ -480,6 +638,12 @@ class Store {
   async deleteEntry(id, { force = false } = {}) {
     const entry = this.state.entries.find(e => e.id === id);
     if (entry) this._pushUndo('delete', structuredClone(entry));
+    // Optimistic removal; restored on failure.
+    if (entry) {
+      this.state.entries = this.state.entries.filter(e => e.id !== id);
+      this._markResourcesChanged(['entries']);
+      this._notify({ resources: ['entries'] });
+    }
     this._queueLocalSyncSkip();
     try {
       await this._request(`/entries/${id}`, {
@@ -488,12 +652,9 @@ class Store {
         body: JSON.stringify({ previousState: entry || null, force })
       }, { logoutOn401: true });
     } catch (err) {
+      this._consumeLocalSyncSkip();
       if (err.status === 409 && err.data?.current) {
-        this._consumeLocalSyncSkip();
-        const index = this.state.entries.findIndex(e => e.id === id);
-        this.state.entries = index === -1
-          ? upsertEntryForDate(this.state.entries, err.data.current)
-          : this.state.entries.map((e, i) => (i === index ? err.data.current : e));
+        this.state.entries = upsertEntryForDate(this.state.entries, err.data.current);
         this._markResourcesChanged(['entries']);
         this._notify({ resources: ['entries'] });
         const conflictError = new Error('Entry changed elsewhere. Latest data was loaded.');
@@ -501,13 +662,13 @@ class Store {
         conflictError.conflicts = err.data.conflicts || [];
         throw conflictError;
       }
-      this._consumeLocalSyncSkip();
+      if (entry) {
+        this.state.entries = upsertEntryForDate(this.state.entries, entry);
+        this._markResourcesChanged(['entries']);
+        this._notify({ resources: ['entries'] });
+      }
       throw err;
     }
-    
-    this.state.entries = this.state.entries.filter(e => e.id !== id);
-    this._markResourcesChanged(['entries']);
-    this._notify({ resources: ['entries'] });
   }
 
 
@@ -668,10 +829,17 @@ class Store {
     this.state.signOffs = savedConfig.signOffs || {};
     document.body.className = this.state.theme === 'light' ? 'light-theme' : '';
 
-    await this.refreshHolidays([], { force: true }).catch(err => {
-      console.error('[Store] Failed to refresh holidays after config update:', err);
-      return null;
-    });
+    // Holidays only depend on the OJT start date. Theme/settings saves used
+    // to force a holiday refetch on every config write.
+    const startDate = savedConfig.profile?.startDate || '';
+    if (startDate !== (this.holidaySyncStartDate || '')) {
+      await this.refreshHolidays([], { force: true })
+        .then(() => { this.holidaySyncStartDate = startDate; })
+        .catch(err => {
+          console.error('[Store] Failed to refresh holidays after config update:', err);
+          return null;
+        });
+    }
 
     this._markResourcesChanged(['config']);
     this._notify({ resources: ['config'] });
@@ -732,30 +900,48 @@ class Store {
 
   async addHoliday(h) {
     if (!this.state.holidays.find(x => x.date === h.date)) {
-      this._queueLocalSyncSkip();
-      const newHol = await this._request('/holidays', {
-        method: 'POST',
-        headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(h)
-      }, { logoutOn401: true }).catch(err => {
-        this._consumeLocalSyncSkip();
-        throw err;
-      });
-      this.state.holidays.push(newHol);
+      // Optimistic apply, reconciled with the server document on response.
+      this.state.holidays.push({ ...h });
       this._markResourcesChanged(['holidays']);
       this._notify({ resources: ['holidays'] });
+      this._queueLocalSyncSkip();
+      try {
+        const newHol = await this._request('/holidays', {
+          method: 'POST',
+          headers: this.getAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(h)
+        }, { logoutOn401: true });
+        const index = this.state.holidays.findIndex(x => x.date === h.date);
+        if (index !== -1) this.state.holidays[index] = newHol;
+        this._markResourcesChanged(['holidays']);
+        this._notify({ resources: ['holidays'] });
+      } catch (err) {
+        this._consumeLocalSyncSkip();
+        this.state.holidays = this.state.holidays.filter(x => x.date !== h.date);
+        this._markResourcesChanged(['holidays']);
+        this._notify({ resources: ['holidays'] });
+        throw err;
+      }
     }
   }
 
-  async removeHoliday(date) { 
-    this._queueLocalSyncSkip();
-    await this._request(`/holidays/${date}`, { method: 'DELETE', headers: this.getAuthHeaders() }, { logoutOn401: true }).catch(err => {
-      this._consumeLocalSyncSkip();
-      throw err;
-    });
-    this.state.holidays = this.state.holidays.filter(h => h.date !== date); 
+  async removeHoliday(date) {
+    const removed = this.state.holidays.find(h => h.date === date) || null;
+    this.state.holidays = this.state.holidays.filter(h => h.date !== date);
     this._markResourcesChanged(['holidays']);
     this._notify({ resources: ['holidays'] });
+    this._queueLocalSyncSkip();
+    try {
+      await this._request(`/holidays/${date}`, { method: 'DELETE', headers: this.getAuthHeaders() }, { logoutOn401: true });
+    } catch (err) {
+      this._consumeLocalSyncSkip();
+      if (removed) {
+        this.state.holidays.push(removed);
+        this._markResourcesChanged(['holidays']);
+        this._notify({ resources: ['holidays'] });
+      }
+      throw err;
+    }
   }
 
   async restoreHoliday(snapshot) {

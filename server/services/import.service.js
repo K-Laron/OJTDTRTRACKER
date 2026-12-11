@@ -27,11 +27,18 @@ export async function applyImport(userId, body = {}) {
       const beforeState = await getUserStateSnapshot(userId, session);
       if (!session) backup = structuredClone(beforeState);
 
-      await Promise.all([
-        Entry.deleteMany({ userId }, session ? { session } : undefined),
-        Holiday.deleteMany({ userId }, session ? { session } : undefined),
-        Config.deleteMany({ userId }, session ? { session } : undefined),
-      ]);
+      // Same-session operations must be sequential (see snapshots.js).
+      if (session) {
+        await Entry.deleteMany({ userId }, { session });
+        await Holiday.deleteMany({ userId }, { session });
+        await Config.deleteMany({ userId }, { session });
+      } else {
+        await Promise.all([
+          Entry.deleteMany({ userId }),
+          Holiday.deleteMany({ userId }),
+          Config.deleteMany({ userId }),
+        ]);
+      }
 
       if (sanitized.entries.length) {
         await Entry.insertMany(

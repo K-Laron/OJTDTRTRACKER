@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { User } from '../models.js';
 import { verifyAuthToken } from '../services/auth-token.js';
+import { cacheAuth, getCachedAuth } from '../services/auth-cache.js';
 import { addSyncClient } from '../sync-hub.js';
 
 const router = Router();
@@ -11,10 +12,15 @@ const router = Router();
 router.get('/', async (req, res, next) => {
   const { userId, authToken } = req.query;
   try {
-    const user = userId && authToken ? await User.findById(userId).select('authTokenHash').lean() : null;
+    if (userId && authToken && getCachedAuth(userId, authToken) !== null) {
+      req.on('close', addSyncClient(userId, res));
+      return;
+    }
+    const user = userId && authToken ? await User.findById(userId).select('authTokenHash authTokenCreatedAt').lean() : null;
     if (!user?.authTokenHash || !verifyAuthToken(user.authTokenHash, authToken)) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
+    cacheAuth(userId, authToken, user.authTokenCreatedAt);
     req.on('close', addSyncClient(userId, res));
   } catch (err) {
     next(err);

@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { requireAuth } from '../middleware/require-auth.js';
 import * as entries from '../services/entry.service.js';
 import { sendErrorResponse } from './errors.js';
+import { getResourceVersion, resourceEtag } from '../resource-version.js';
+import { sendCachedJson } from '../payload-cache.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -12,7 +14,13 @@ router.get('/', async (req, res) => {
     const dateTo = typeof req.query.date_to === 'string' ? req.query.date_to : '';
     const page = Number.parseInt(req.query.page, 10);
     const limit = Number.parseInt(req.query.limit, 10);
-    res.json(await entries.listEntries(req.userId, { dateFrom, dateTo, page, limit }));
+    const queryKey = JSON.stringify(req.query || {});
+    await sendCachedJson(req, res, {
+      key: `${req.userId}:entries:${queryKey}`,
+      version: getResourceVersion(req.userId, 'entries'),
+      etag: resourceEtag(req.userId, 'entries', queryKey),
+      compute: () => entries.listEntries(req.userId, { dateFrom, dateTo, page, limit }),
+    });
   } catch (err) {
     sendErrorResponse(res, err, 'Failed to fetch entries', 'Fetch entries error:');
   }

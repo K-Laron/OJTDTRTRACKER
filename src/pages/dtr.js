@@ -325,15 +325,46 @@ function bindDtrEvents(root) {
     if (exportPdfButton) {
       const monthKey = `${selYear}-${String(selMonth + 1).padStart(2, "0")}`;
       const signOff = store.getMonthSignOff(monthKey);
-      const { exportDTRtoPDF } = await import('../lib/export-pdf.js');
-      exportDTRtoPDF(getVisibleEntries(), store.getHolidaysInMonth(selYear, selMonth), selMonth, selYear, store.state.profile, store.state.settings, store.username, signOff);
+      const exportArgs = {
+        entries: getVisibleEntries(),
+        holidays: store.getHolidaysInMonth(selYear, selMonth),
+        month: selMonth,
+        year: selYear,
+        profile: store.state.profile,
+        settings: store.state.settings,
+        username: store.username,
+        signOff,
+      };
+      try {
+        const { exportDTRViaWorker } = await import('../lib/export-worker-client.js');
+        await exportDTRViaWorker('pdf', exportArgs);
+      } catch (err) {
+        console.error('Worker PDF export failed, falling back:', err);
+        const { exportDTRtoPDF } = await import('../lib/export-pdf.js');
+        exportDTRtoPDF(exportArgs.entries, exportArgs.holidays, selMonth, selYear, store.state.profile, store.state.settings, store.username, signOff);
+      }
       return;
     }
 
     const exportExcelButton = target.closest('#btn-export-excel');
     if (exportExcelButton) {
-      const { exportDTRtoExcel } = await import('../lib/export-excel.js');
-      exportDTRtoExcel(getVisibleEntries(), store.getHolidaysInMonth(selYear, selMonth), selMonth, selYear, store.state.profile, store.state.settings, store.username);
+      const exportArgs = {
+        entries: getVisibleEntries(),
+        holidays: store.getHolidaysInMonth(selYear, selMonth),
+        month: selMonth,
+        year: selYear,
+        profile: store.state.profile,
+        settings: store.state.settings,
+        username: store.username,
+      };
+      try {
+        const { exportDTRViaWorker } = await import('../lib/export-worker-client.js');
+        await exportDTRViaWorker('excel', exportArgs);
+      } catch (err) {
+        console.error('Worker Excel export failed, falling back:', err);
+        const { exportDTRtoExcel } = await import('../lib/export-excel.js');
+        exportDTRtoExcel(exportArgs.entries, exportArgs.holidays, selMonth, selYear, store.state.profile, store.state.settings, store.username);
+      }
     }
   });
 }

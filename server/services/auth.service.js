@@ -1,5 +1,6 @@
 import { User } from '../models.js';
 import { createAuthToken, hashAuthToken } from './auth-token.js';
+import { invalidateUserAuth } from './auth-cache.js';
 import { hashPassword, isHashedPassword, verifyPassword } from './password.js';
 import { ValidationError } from '../routes/errors.js';
 
@@ -42,6 +43,8 @@ async function issueAuthResponse(user) {
   user.authTokenHash = hashAuthToken(authToken);
   user.authTokenCreatedAt = new Date();
   await user.save();
+  // Rotating the token must retire any cached verification of the old one.
+  invalidateUserAuth(user._id.toString());
   return {
     success: true,
     userId: user._id.toString(),

@@ -1,22 +1,23 @@
-import { Config, Entry } from '../models.js';
+import { Entry } from '../models.js';
 import {
-  DEFAULT_SETTINGS,
   entriesConflict,
-  normalizeSettings,
   resolveEntryUpdate,
   sanitizeEntry,
 } from '../tracker-core.js';
-import { withOptionalTransaction } from '../db.js';
+import { getUserSettings } from './config.service.js';
 import { notifyClients } from '../sync-hub.js';
 import { writeAuditEvent } from './audit.service.js';
 import { cleanEntryForAudit } from './snapshots.js';
 import { ValidationError } from '../routes/errors.js';
 
-async function getUserSettings(userId, session = null) {
-  const query = Config.findOne({ userId }).select('settings');
-  if (session) query.session(session);
-  const config = await query.lean();
-  return normalizeSettings(config?.settings || DEFAULT_SETTINGS);
+// Single-document writes do not need a transaction. Audit inserts are
+// dispatched without awaiting: the audit trail is observability, not part
+// of the mutation's correctness, and must not add a round trip to every
+// mutation response.
+function auditQuietly(event) {
+  writeAuditEvent(event).catch(err => {
+    console.error('Audit write failed:', err);
+  });
 }
 
 function toConflictResponse(current, resolution) {
@@ -58,113 +59,105 @@ export async function listEntries(userId, { dateFrom = '', dateTo = '', page, li
 }
 
 export async function createEntry(userId, body) {
-  const { result: entry } = await withOptionalTransaction(async (session) => {
-    const settings = await getUserSettings(userId, session);
-    const sanitizedEntry = sanitizeEntry(body, settings, { requireId: true });
-    const existingQuery = Entry.findOne({ userId, date: sanitizedEntry.date });
-    if (session) existingQuery.session(session);
-    const existing = await existingQuery.lean();
-    if (existing) {
-      throw new ValidationError('An entry for this date already exists');
-    }
-    const [createdEntry] = await Entry.create([{ ...sanitizedEntry, userId }], session ? { session } : undefined);
-    await writeAuditEvent({
-      userId,
-      entity: 'entry',
-      action: 'create',
-      after: cleanEntryForAudit(createdEntry.toObject()),
-    }, session);
-    return createdEntry;
+  // Settings and the duplicate-date check are independent; run them together.
+  // sanitizeEntry may normalize the date, in which case the check is redone.
+  const rawDate = typeof body?.date === 'string' ? body.date : '';
+  const [settings, existingOnRawDate] = await Promise.all([
+    getUserSettings(userId),
+    rawDate ? Entry.findOne({ userId, date: rawDate }).lean() : Promise.resolve(null),
+  ]);
+  const sanitizedEntry = sanitizeEntry(body, settings, { requireId: true });
+
+  let existing = existingOnRawDate;
+  if (sanitizedEntry.date !== rawDate) {
+    existing = await Entry.findOne({ userId, date: sanitizedEntry.date }).lean();
+  }
+  if (existing) {
+    throw new ValidationError('An entry for this date already exists');
+  }
+
+  const [createdEntry] = await Entry.create([{ ...sanitizedEntry, userId }]);
+  auditQuietly({
+    userId,
+    entity: 'entry',
+    action: 'create',
+    after: cleanEntryForAudit(createdEntry.toObject()),
   });
-  notifyClients(userId, ['entries']);
-  return entry;
+  notifyClients(userId, ['entries'], { entries: [createdEntry.toObject()] });
+  return createdEntry;
 }
 
 export async function updateEntry(userId, id, body = {}) {
   const { previousState, ...updates } = body;
-  const { result } = await withOptionalTransaction(async (session) => {
-    const currentQuery = Entry.findOne({ id, userId });
-    if (session) currentQuery.session(session);
+  // Lean read + updateOne: resolution.entry is already validated and
+  // recalculated by the tracker core, so hydrating a Mongoose document
+  // just to save it back is wasted work on the hot path.
+  const [current, settings] = await Promise.all([
+    Entry.findOne({ id, userId }).lean(),
+    getUserSettings(userId),
+  ]);
+  if (!current) return { status: 404, body: { error: 'Entry not found' } };
 
-    const [current, settings] = await Promise.all([
-      currentQuery,
-      getUserSettings(userId, session),
-    ]);
-    if (!current) return { status: 404, body: { error: 'Entry not found' } };
-    const resolution = resolveEntryUpdate(current.toObject(), previousState, updates, settings);
-    if (resolution.type === 'conflict') {
-      return {
-        status: 409,
-        body: toConflictResponse(current.toObject(), resolution),
-      };
+  const resolution = resolveEntryUpdate(current, previousState, updates, settings);
+  if (resolution.type === 'conflict') {
+    return {
+      status: 409,
+      body: toConflictResponse(current, resolution),
+    };
+  }
+
+  if (resolution.entry.date !== current.date) {
+    const duplicateDateEntry = await Entry.findOne({ userId, date: resolution.entry.date, id: { $ne: id } }).lean();
+    if (duplicateDateEntry) {
+      throw new ValidationError('An entry for this date already exists');
     }
+  }
 
-    if (resolution.entry.date !== current.date) {
-      const duplicateQuery = Entry.findOne({ userId, date: resolution.entry.date, id: { $ne: id } });
-      if (session) duplicateQuery.session(session);
-      const duplicateDateEntry = await duplicateQuery.lean();
-      if (duplicateDateEntry) {
-        throw new ValidationError('An entry for this date already exists');
-      }
-    }
-
-    current.set(resolution.entry);
-    await current.save(session ? { session } : undefined);
-    await writeAuditEvent({
-      userId,
-      entity: 'entry',
-      action: resolution.type === 'merged' ? 'merge' : 'update',
-      before: cleanEntryForAudit(previousState || {}),
-      after: cleanEntryForAudit(current.toObject()),
-      meta: resolution.type === 'merged'
-        ? {
-            mergedFields: resolution.clientChangedFields,
-            serverChangedFields: resolution.serverChangedFields,
-          }
-        : null,
-    }, session);
-    return { status: 200, body: current.toObject() };
+  await Entry.updateOne({ _id: current._id }, { $set: resolution.entry });
+  const updatedEntry = { ...current, ...resolution.entry };
+  auditQuietly({
+    userId,
+    entity: 'entry',
+    action: resolution.type === 'merged' ? 'merge' : 'update',
+    before: cleanEntryForAudit(previousState || {}),
+    after: cleanEntryForAudit(updatedEntry),
+    meta: resolution.type === 'merged'
+      ? {
+          mergedFields: resolution.clientChangedFields,
+          serverChangedFields: resolution.serverChangedFields,
+        }
+      : null,
   });
 
-  if (result.status === 200) {
-    notifyClients(userId, ['entries']);
-  }
-  return result;
+  notifyClients(userId, ['entries'], { entries: [updatedEntry] });
+  return { status: 200, body: updatedEntry };
 }
 
 export async function deleteEntry(userId, id, body = {}) {
   const previousState = body?.previousState;
   const force = body?.force === true;
-  const { result } = await withOptionalTransaction(async (session) => {
-    const currentQuery = Entry.findOne({ id, userId });
-    if (session) currentQuery.session(session);
-    const current = await currentQuery;
-    if (!current) return { status: 404, body: { error: 'Entry not found' } };
+  const currentObject = await Entry.findOne({ id, userId }).lean();
+  if (!currentObject) return { status: 404, body: { error: 'Entry not found' } };
 
-    const currentObject = current.toObject();
-    if (entriesConflict(currentObject, previousState) && !force) {
-      return {
-        status: 409,
-        body: {
-          error: 'Entry changed elsewhere',
-          current: currentObject,
-          conflicts: ['delete'],
-        },
-      };
-    }
-
-    await current.deleteOne(session ? { session } : undefined);
-    await writeAuditEvent({
-      userId,
-      entity: 'entry',
-      action: force && entriesConflict(currentObject, previousState) ? 'force-delete' : 'delete',
-      before: cleanEntryForAudit(currentObject),
-    }, session);
-    return { status: 200, body: { success: true } };
-  });
-
-  if (result.status === 200) {
-    notifyClients(userId, ['entries']);
+  const conflicted = entriesConflict(currentObject, previousState);
+  if (conflicted && !force) {
+    return {
+      status: 409,
+      body: {
+        error: 'Entry changed elsewhere',
+        current: currentObject,
+        conflicts: ['delete'],
+      },
+    };
   }
-  return result;
+
+  await Entry.deleteOne({ _id: currentObject._id });
+  auditQuietly({
+    userId,
+    entity: 'entry',
+    action: force && conflicted ? 'force-delete' : 'delete',
+    before: cleanEntryForAudit(currentObject),
+  });
+  notifyClients(userId, ['entries'], { deletedEntries: [id] });
+  return { status: 200, body: { success: true } };
 }
