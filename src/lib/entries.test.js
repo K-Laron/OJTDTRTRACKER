@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { collapseEntriesByDate, upsertEntryForDate } from './entries.js';
+import { collapseEntriesByDate, upsertEntriesByDate, upsertEntryForDate } from './entries.js';
 
 const entry = (id, date, createdAt) => ({ id, date, createdAt });
 
@@ -37,6 +37,21 @@ test('upsertEntryForDate replaces every row on the same date', () => {
   ], entry('replacement', '2026-02-04'));
 
   assert.deepEqual(result.map(item => item.id), ['other', 'replacement']);
+});
+
+test('upsertEntriesByDate applies a batch in one pass, last write per date wins', () => {
+  const result = upsertEntriesByDate([
+    entry('first', '2026-02-04'),
+    entry('other', '2026-02-05'),
+  ], [
+    entry('replacement', '2026-02-04'),
+    entry('newer-replacement', '2026-02-04'),
+    entry('added', '2026-02-06'),
+    { id: 'dateless' },
+  ]);
+
+  assert.deepEqual(result.map(item => item.id), ['other', 'newer-replacement', 'added']);
+  assert.equal(upsertEntriesByDate(result, []), result, 'an empty batch returns the same list');
 });
 
 test('upsertEntryForDate appends when the date is new and clears when entry is empty', () => {

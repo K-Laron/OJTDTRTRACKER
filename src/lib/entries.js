@@ -1,3 +1,5 @@
+import { getScheduledNonWorkingStatus } from '../../shared/work-schedule.js';
+
 // A user has at most one entry per date. Entries are keyed by a client-generated
 // id, so a legacy row or a second device can still leave two rows on one date.
 // Every summary in the store assumes the invariant, so it is enforced here at
@@ -43,7 +45,20 @@ export function upsertEntryForDate(entries = [], entry) {
   const kept = entries.filter(item => item?.date !== entry?.date);
   return entry ? [...kept, entry] : kept;
 }
-import { getScheduledNonWorkingStatus } from '../../shared/work-schedule.js';
+
+// Batch form of upsertEntryForDate for sync deltas: one filter pass over
+// the current entries instead of one full copy per incoming entry. When a
+// batch repeats a date, the last occurrence wins, as sequential upserts
+// would leave it.
+export function upsertEntriesByDate(entries = [], incoming = []) {
+  const valid = incoming.filter(entry => entry?.date);
+  if (!valid.length) return entries;
+  const changedDates = new Set(valid.map(entry => entry.date));
+  const kept = entries.filter(entry => !changedDates.has(entry?.date));
+  const latestByDate = new Map();
+  for (const entry of valid) latestByDate.set(entry.date, entry);
+  return [...kept, ...latestByDate.values()];
+}
 
 export const ENTRY_STATUSES = new Set(['present', 'leave', 'vacation', 'holiday', 'no_ojt', 'absent']);
 export const NON_WORKING_STATUSES = new Set(['leave', 'vacation', 'holiday', 'no_ojt', 'absent']);
