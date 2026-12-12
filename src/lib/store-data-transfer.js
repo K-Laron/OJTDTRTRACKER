@@ -57,8 +57,7 @@ export async function restoreEntry(store, snapshot) {
   store.state.entries = existingIndex === -1
     ? upsertEntryForDate(store.state.entries, restored)
     : store.state.entries.map((item, i) => (i === existingIndex ? restored : item));
-  store._markResourcesChanged(['entries']);
-  store._notify({ resources: ['entries'] });
+  store._commit(['entries']);
   return restored;
 }
 
@@ -91,8 +90,7 @@ export async function clearAllData(store, defaultState) {
     if (typeof document !== 'undefined' && document.body) {
       document.body.className = '';
     }
-    store._markResourcesChanged(['entries', 'holidays', 'config']);
-    store._notify({ resources: ['entries', 'holidays', 'config'] });
+    store._commit(['entries', 'holidays', 'config']);
   } catch (err) {
     console.error('Clear data failed:', err);
     throw err;
@@ -114,8 +112,7 @@ export async function restoreHoliday(store, snapshot) {
   const index = store.state.holidays.findIndex(holiday => holiday.date === restored.date);
   if (index === -1) store.state.holidays.push(restored);
   else store.state.holidays[index] = restored;
-  store._markResourcesChanged(['holidays']);
-  store._notify({ resources: ['holidays'] });
+  store._commit(['holidays']);
   return restored;
 }
 
@@ -137,6 +134,5 @@ export async function restoreConfig(store, snapshot) {
   if (typeof document !== 'undefined' && document.body) {
     document.body.className = store.state.theme === 'light' ? 'light-theme' : '';
   }
-  store._markResourcesChanged(['config']);
-  store._notify({ resources: ['config'] });
+  store._commit(['config']);
 }
