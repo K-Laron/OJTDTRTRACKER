@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { evidenceRoot } from './config.mjs';
@@ -45,6 +46,7 @@ async function seedEntry(page, date) {
 
   await page.locator('#btn-add-entry').click();
   await page.locator('#entry-save').waitFor();
+  assert(await page.locator('#entry-status').inputValue() === 'present', 'Expected Present by default');
   await page.locator('#entry-date').fill(date);
   await page.locator('#entry-status').selectOption('present');
   await page.locator('#entry-am-in').fill(ENTRY_TIMES.amIn);
@@ -92,7 +94,7 @@ async function saveDownload(page, selector, evidenceDir) {
 const journeys = {
   async auth({ page, run, shot }) {
     const username = `verify_${run.id}`;
-    const password = `verify-pass-${run.id}`;
+    const password = run.password;
 
     await page.goto('/');
     await page.getByRole('heading', { name: 'Welcome Back' }).waitFor();
@@ -114,6 +116,7 @@ const journeys = {
 
     await page.reload();
     await page.getByRole('heading', { name: 'Dashboard' }).waitFor();
+    assert(!await page.locator('#auth-user').isVisible(), 'Sign-in form survived registration');
     await shot('03-session-survives-reload');
 
     await page.locator('#btn-logout').click();
@@ -141,7 +144,7 @@ const journeys = {
     const row = page.locator('tbody tr', { hasText: displayDate(date) }).first();
     const rowText = await row.innerText();
     assert(/Present/.test(rowText), `entry row does not show Present: ${rowText}`);
-    assert(rowText.includes('8h'), `entry row does not show 8h: ${rowText}`);
+    assert(/\b8h\b/.test(rowText), `entry row does not show 8h: ${rowText}`);
     await shot('02-entry-saved');
 
     await page.reload();
@@ -151,7 +154,7 @@ const journeys = {
 
     const entries = await apiEntries(page, state, date);
     const entry = entries.find(item => item.date === date);
-    assert(entry, `API has no entry for ${date}`);
+    assert(entries.length === 1 && entry?.status === 'present', `Expected one Present entry for ${date}`);
     assert(entry.hoursRendered === EXPECTED_HOURS, `API hoursRendered is ${entry.hoursRendered}, expected ${EXPECTED_HOURS}`);
     fs.writeFileSync(
       path.join(run.evidenceDir, 'api-entry.json'),
@@ -175,8 +178,8 @@ const journeys = {
     await openRoute(page, '/', 'Dashboard');
     const hoursRow = page.locator('.detail-row', { hasText: 'Hours Rendered' });
     await hoursRow.waitFor();
-    const hoursText = await hoursRow.innerText();
-    assert(hoursText.includes('8h'), `dashboard hours row reads "${hoursText}"`);
+    const hoursText = await hoursRow.locator('.detail-value').innerText();
+    assert(hoursText.trim() === '8h', `dashboard hours row reads "${hoursText}"`);
 
     const recentCard = page.locator('.card', { hasText: 'Recent Entries' }).first();
     await recentCard.waitFor();
@@ -197,8 +200,8 @@ const journeys = {
     await openRoute(page, '/dtr', 'DTR Sheet');
     await page.locator('#dtr-printable').waitFor();
     await page.locator('#dtr-printable').getByText('Verification entry').waitFor();
-    const sheetText = await page.locator('#dtr-printable').innerText();
-    assert(sheetText.includes('8.00'), 'DTR sheet does not total 8.00 hours');
+    const sheetText = await page.locator('.dtr-totals div', { hasText: 'Total Hours' }).locator('span').innerText();
+    assert(sheetText.trim() === '8.00', 'DTR sheet does not total 8.00 hours');
     await shot('01-dtr-sheet');
 
     const pdf = await saveDownload(page, '#btn-export-pdf', run.evidenceDir);
@@ -210,6 +213,13 @@ const journeys = {
     assert(excel.name.endsWith('.xlsx'), `Excel download named ${excel.name}`);
     assert(excel.name.includes(state.account.username), `Excel filename omits the account: ${excel.name}`);
     assert(excel.size > 1000, `Excel file is only ${excel.size} bytes`);
+    const { default: ExcelJS } = await import('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(excel.target);
+    const rows = workbook.worksheets[0].getSheetValues();
+    assert(rows.some(row => row.includes('Verification entry') && row.includes(EXPECTED_HOURS)),
+      'Workbook lacks the seeded activity and hours');
+    assert(fs.readFileSync(pdf.target).subarray(0, 5).toString() === '%PDF-', 'Invalid PDF signature');
     await shot('02-downloads-saved');
 
     return {
@@ -250,6 +260,13 @@ const journeys = {
 
 export const featureNames = Object.keys(journeys);
 
+export function redactDiagnostic(text, passwords) {
+  for (const password of passwords) text = text.replaceAll(password, '[redacted]');
+  return text
+    .replace(/([?&](?:authToken|token|password)=)[^&\s"']*/gi, '$1[redacted]')
+    .replace(/(?<![\w-])[\w-]{43}(?![\w-])/g, '[redacted]');
+}
+
 export async function drive(feature, state) {
   if (!journeys[feature]) {
     throw new Error(`Unknown feature "${feature}". Choose one of: ${featureNames.join(', ')}`);
@@ -274,11 +291,6 @@ export async function drive(feature, state) {
     data: null,
   };
 
-  const writeResult = () => {
-    result.finishedAt = new Date().toISOString();
-    fs.writeFileSync(path.join(evidenceDir, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
-  };
-
   const { chromium } = await import('playwright').catch(() => {
     throw new Error('Playwright is not installed. Run npm ci.');
   });
@@ -294,7 +306,7 @@ export async function drive(feature, state) {
 
   const shot = async name => {
     const file = path.join(evidenceDir, `${name}.png`);
-    await page.screenshot({ path: file, fullPage: true });
+    await page.screenshot({ path: file, fullPage: true, mask: [page.locator('#auth-pass')] });
     result.screenshots.push(path.basename(file));
   };
 
@@ -307,8 +319,8 @@ export async function drive(feature, state) {
     const error = request.failure()?.errorText || 'failed';
     if (error === 'net::ERR_ABORTED' && /\/api\/sync\b/.test(url)) return;
     result.failedRequests.push({
-      url: url.replace(/([?&](?:authToken|token|password)=)[^&]*/gi, '$1[redacted]'),
-      error,
+      url: url.split(/[?#]/)[0],
+      error: redactDiagnostic(error, [state.account.password, run.password]),
     });
   });
 
@@ -316,19 +328,27 @@ export async function drive(feature, state) {
     id,
     evidenceDir,
     date: localDate(),
+    password: randomUUID(),
   };
 
   try {
     const data = await journeys[feature]({ page, state, run, shot, date: run.date });
     result.data = data;
+    assert(result.screenshots.length > 0, 'Missing screenshot evidence');
+    assert(!result.pageErrors.length && !result.consoleErrors.length, 'Browser errors during journey');
     result.ok = true;
   } catch (err) {
     result.error = err.message;
     try { await shot('failure'); } catch { /* page may be gone */ }
   } finally {
-    writeResult();
     await context.close().catch(() => {});
     await browser.close().catch(() => {});
+    result.finishedAt = new Date().toISOString();
+    const redact = text => redactDiagnostic(text, [state.account.password, run.password]);
+    result.consoleErrors = result.consoleErrors.map(redact);
+    result.pageErrors = result.pageErrors.map(redact);
+    if (result.error) result.error = redact(result.error);
+    fs.writeFileSync(path.join(evidenceDir, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
   }
 
   return result;

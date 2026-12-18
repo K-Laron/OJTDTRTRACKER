@@ -65,3 +65,14 @@ test('calculateEntryHours sums AM and PM windows', () => {
   );
   assert.equal(calculateEntryHours({}), 0);
 });
+
+test('only present days and legacy punch pairs count toward rendered hours', () => {
+  const punches = { amTimeIn: '08:00', amTimeOut: '12:00', pmTimeIn: '13:00', pmTimeOut: '17:15' };
+  for (const status of ['leave', 'vacation', 'holiday', 'no_ojt', 'absent']) {
+    assert.equal(calculateEntryHours(Object.freeze({ ...punches, status })), 0, status);
+  }
+  for (const status of ['present', ' Present ', undefined]) {
+    assert.equal(calculateEntryHours({ ...punches, status }), 8.25);
+    assert.equal(calculateEntryHours({ ...punches, status, amTimeOut: '' }), 4.25);
+  }
+});

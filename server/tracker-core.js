@@ -326,7 +326,7 @@ function sanitizeEntryWithEffectiveSettings(input = {}, effectiveSettings, { exi
   };
 
   const schedule = getScheduledWorkWindow(date, effectiveSettings || DEFAULT_SETTINGS);
-  const hoursRendered = isPresentStatus(status) ? calculateEntryHours(entry) : 0;
+  const hoursRendered = calculateEntryHours(entry);
 
   return {
     ...entry,

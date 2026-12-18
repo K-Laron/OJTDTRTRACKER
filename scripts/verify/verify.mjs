@@ -2,7 +2,7 @@
 import { drive, featureNames } from './drive.mjs';
 import { doctor, printDoctor, readState, startStack, stopStack } from './stack.mjs';
 
-const HELP = `Usage: node .agents/skills/verify-ojt-dtr-tracker/scripts/verify.mjs <command>
+const HELP = `Usage: node scripts/verify/verify.mjs <command>
 
 Commands:
   launch            Start an isolated Mongo, backend, and Vite stack on ports 27019/5010/5180.

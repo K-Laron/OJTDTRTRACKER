@@ -1,11 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
 import {
   evidenceRoot,
   mongodImage,
   readPorts,
+  validatePorts,
   repoRoot,
   runtimeDir,
   stackUrls,
@@ -15,10 +18,19 @@ import {
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 export function readState() {
-  try {
-    return JSON.parse(fs.readFileSync(statePath, 'utf8'));
-  } catch {
-    return null;
+  if (!fs.existsSync(statePath)) return null;
+  const state = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  validateState(state);
+  return state;
+}
+
+export function validateState({ ports, urls, runId, containerName, processes }) {
+  validatePorts(ports);
+  const expected = stackUrls(ports);
+  if (typeof runId !== 'string' || !/^[a-z0-9]+$/.test(runId) || (containerName && containerName !== `ojt-verify-${runId}`)
+    || urls.frontend !== expected.frontend || urls.backend !== expected.backend
+    || processes.length !== 2 || !processes.every(({ pid }) => Number.isSafeInteger(pid) && pid > 1)) {
+    throw new Error('Invalid verification stack state');
   }
 }
 
@@ -31,12 +43,22 @@ function isAlive(pid) {
   }
 }
 
-function processMatches(pid, marker) {
-  try {
-    return fs.readlinkSync(`/proc/${pid}/cwd`).startsWith(marker);
-  } catch {
-    return true;
+// A PID can be recycled. Tag both Node children without changing their script arguments.
+const runMarker = runId => `--conditions=ojt-verify-${runId}`;
+
+function processMatches(pid, runId) {
+  if (process.platform === 'linux') {
+    try {
+      return fs.readlinkSync(`/proc/${pid}/cwd`) === repoRoot
+        && fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').includes(runMarker(runId));
+    } catch {
+      return false;
+    }
   }
+  const command = process.platform === 'win32'
+    ? spawnSync('powershell.exe', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8' })
+    : spawnSync('ps', ['-p', String(pid), '-o', 'args='], { encoding: 'utf8' });
+  return command.status === 0 && command.stdout.split(/\s+/).includes(runMarker(runId));
 }
 
 function portInUse(port) {
@@ -79,9 +101,9 @@ function readLog(logFile) {
   }
 }
 
-function startProcess({ name, args, env, logFile }) {
+function startProcess({ runId, name, args, env, logFile }) {
   const fd = fs.openSync(logFile, 'a');
-  const child = spawn(process.execPath, args, {
+  const child = spawn(process.execPath, [runMarker(runId), ...args], {
     cwd: repoRoot,
     env: { ...process.env, ...env },
     stdio: ['ignore', fd, fd],
@@ -110,6 +132,14 @@ function startMongoContainer(ports, runId) {
   return containerName;
 }
 
+export function validateScratchUri(uri) {
+  // Use the driver's database selection, including decoding and multi-host URIs.
+  const { dbName } = new mongoose.mongo.MongoClient(uri).options;
+  if (!/^ojt_verify_[a-z0-9_]+$/.test(dbName)) {
+    throw new Error('VERIFY_MONGODB_URI requires an ojt_verify_* database');
+  }
+}
+
 function resolveMongoUri(ports, runId) {
   const configured = String(process.env.VERIFY_MONGODB_URI || '').trim();
   if (!configured) {
@@ -118,12 +148,7 @@ function resolveMongoUri(ports, runId) {
       uri: `mongodb://127.0.0.1:${ports.mongo}/ojt_verify_${runId}`,
     };
   }
-  if (!/\/ojt_verify_[a-z0-9_]+\b/.test(configured)) {
-    throw new Error(
-      'VERIFY_MONGODB_URI must point at a scratch database whose name starts with ojt_verify_. '
-      + 'Refusing to drive the real tracker database.',
-    );
-  }
+  validateScratchUri(configured);
   return { containerName: null, uri: configured };
 }
 
@@ -184,9 +209,11 @@ export async function startStack() {
     }
 
     const backendPid = startProcess({
+      runId,
       name: 'backend',
       args: ['server/server.js'],
       env: {
+        HOST: '127.0.0.1',
         PORT: String(ports.backend),
         MONGODB_URI: mongoUri,
         CORS_ORIGINS: urls.frontend,
@@ -198,17 +225,18 @@ export async function startStack() {
     await waitFor(() => {
       const log = readLog(logs.backend);
       if (/MongoDB connection error/.test(log)) {
-        const err = new Error(`backend could not reach MongoDB (${mongoUri})`);
+        const err = new Error(`backend could not reach MongoDB`);
         err.fatal = true;
         throw err;
       }
-      return /Server running on port/.test(log) && /Connected to MongoDB/.test(log);
+      return log.includes(`Server running on ${urls.backend}`) && /Connected to MongoDB/.test(log);
     }, { label: 'backend readiness' });
 
     const viteBin = path.join(repoRoot, 'node_modules', 'vite', 'bin', 'vite.js');
     if (!fs.existsSync(viteBin)) throw new Error('Vite is not installed. Run npm ci first.');
 
     const vitePid = startProcess({
+      runId,
       name: 'vite',
       args: [viteBin, '--port', String(ports.frontend), '--strictPort', '--host', '127.0.0.1'],
       env: { API_PROXY_TARGET: urls.backend },
@@ -221,7 +249,7 @@ export async function startStack() {
       return res.ok;
     }, { label: 'Vite dev server' });
 
-    const account = { username: `verify_${runId}`, password: `verify-pass-${runId}` };
+    const account = { username: `verify_${runId}`, password: randomUUID() };
     await registerAccount(urls, account);
 
     const state = {
@@ -230,12 +258,11 @@ export async function startStack() {
       ports,
       urls,
       containerName,
-      mongoUri,
       processes,
       account,
       logFiles: logs,
     };
-    fs.writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`);
+    fs.writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
     return state;
   } catch (err) {
     for (const proc of processes.reverse()) {
@@ -246,9 +273,9 @@ export async function startStack() {
   }
 }
 
-async function stopPid(proc) {
+async function stopPid(proc, runId) {
   if (!isAlive(proc.pid)) return false;
-  if (!processMatches(proc.pid, repoRoot)) {
+  if (!processMatches(proc.pid, runId)) {
     throw new Error(`PID ${proc.pid} (${proc.name}) no longer belongs to this checkout. Refusing to kill it.`);
   }
   try { process.kill(proc.pid, 'SIGTERM'); } catch { return false; }
@@ -256,7 +283,7 @@ async function stopPid(proc) {
     if (!isAlive(proc.pid)) return true;
     await sleep(150);
   }
-  try { process.kill(proc.pid, 'SIGKILL'); } catch { /* already gone */ }
+  if (processMatches(proc.pid, runId)) process.kill(proc.pid, 'SIGKILL');
   return true;
 }
 
@@ -266,7 +293,7 @@ export async function stopStack() {
 
   const stopped = [];
   for (const proc of [...(state.processes || [])].reverse()) {
-    if (await stopPid(proc)) stopped.push(proc.name);
+    if (await stopPid(proc, state.runId)) stopped.push(proc.name);
   }
 
   if (state.containerName) {
@@ -297,11 +324,12 @@ export async function doctor({ state = readState() } = {}) {
   if (!state) return { ok: false, checks };
 
   checks.push(await check('processes alive', () => {
-    const dead = (state.processes || []).filter(proc => !isAlive(proc.pid));
+    const dead = (state.processes || []).filter(proc => !processMatches(proc.pid, state.runId));
     if (dead.length) throw new Error(`not running: ${dead.map(proc => `${proc.name}:${proc.pid}`).join(', ')}`);
     return state.processes.map(proc => proc.name).join(', ');
   }));
 
+  if (!checks.at(-1).ok) return { ok: false, checks };
   checks.push(await check('backend contract', async () => {
     const res = await fetch(`${state.urls.backend}/api/unknown`, {
       headers: { origin: state.urls.frontend },
