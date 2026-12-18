@@ -115,7 +115,7 @@ function readEntryDraft() {
 // server will store rather than a second opinion computed on the client.
 function deriveDraftFields(draft) {
   const schedule = getScheduledWorkWindow(draft.date, store.state.settings);
-  const hoursRendered = draft.isPresent ? calculateEntryHours(draft) : 0;
+  const hoursRendered = calculateEntryHours(draft);
 
   return {
     hoursRendered,

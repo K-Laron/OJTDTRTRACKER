@@ -38,3 +38,23 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: npm run build
+
+  journeys:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          npm run verify -- launch
+          trap 'npm run verify -- stop' EXIT
+          features=$(node scripts/verify/verify.mjs features)
+          test -n "$features"
+          for feature in $features; do
+            npm run verify -- run "$feature"
+          done
