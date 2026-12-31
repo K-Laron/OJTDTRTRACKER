@@ -40,6 +40,30 @@ export function fmtTimeStr(t) {
 }
 
 // --- Display Formatting ---
+// Intl formatters are constructed once and reused. Calling
+// toLocaleDateString per row builds a fresh formatter internally on every
+// call, and date labels repeat across renders, so results are memoized by
+// date string (bounded; a clear just recomputes).
+const DATE_FORMATTERS = {
+  date: new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric' }),
+  dateLong: new Intl.DateTimeFormat('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }),
+  dayShort: new Intl.DateTimeFormat('en-US', { weekday: 'short' }),
+  dayLong: new Intl.DateTimeFormat('en-US', { weekday: 'long' }),
+  monthDay: new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }),
+};
+const dateLabelCache = new Map();
+
+function formatDateLabel(kind, d) {
+  const cacheKey = `${kind}|${d}`;
+  const cached = dateLabelCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const parsed = new Date(d + 'T00:00:00');
+  const label = Number.isNaN(parsed.getTime()) ? 'Invalid Date' : DATE_FORMATTERS[kind].format(parsed);
+  if (dateLabelCache.size >= 4096) dateLabelCache.clear();
+  dateLabelCache.set(cacheKey, label);
+  return label;
+}
+
 export function fmtHours(h) {
   if (!h && h !== 0) return '0h';
   const hrs = Math.floor(h), mins = Math.round((h - hrs) * 60);
@@ -54,19 +78,19 @@ export function fmtMinutes(m) {
 }
 
 export function fmtDate(d) {
-  return new Date(d + 'T00:00:00').toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+  return formatDateLabel('date', d);
 }
 
 export function fmtDateLong(d) {
-  return new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  return formatDateLabel('dateLong', d);
 }
 
 export function getDayName(d) {
-  return new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short' });
+  return formatDateLabel('dayShort', d);
 }
 
 export function getFullDayName(d) {
-  return new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long' });
+  return formatDateLabel('dayLong', d);
 }
 
 export function formatOvertimeDuration(hours, { blankZero = false } = {}) {
@@ -91,7 +115,7 @@ export function formatScheduleWindow(schedule = {}) {
 }
 
 function formatDateRangeLabel(startDate, endDate) {
-  const label = (value) => new Date(`${value}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const label = (value) => formatDateLabel('monthDay', value);
   return startDate === endDate ? label(startDate) : `${label(startDate)}-${label(endDate)}`;
 }
 

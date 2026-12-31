@@ -76,3 +76,13 @@ test('only present days and legacy punch pairs count toward rendered hours', () 
     assert.equal(calculateEntryHours({ ...punches, status, amTimeOut: '' }), 4.25);
   }
 });
+
+test('calculateEntryHours rejects non-objects and isPresent false', () => {
+  const punches = { amTimeIn: '08:00', amTimeOut: '12:00' };
+  for (const value of [null, undefined, '', 0, 'entry']) {
+    assert.equal(calculateEntryHours(value), 0);
+  }
+  assert.equal(calculateEntryHours({ ...punches, isPresent: false }), 0);
+  assert.equal(calculateEntryHours({ ...punches, status: 'present', isPresent: false }), 0);
+  assert.equal(calculateEntryHours({ ...punches, status: 'present', isPresent: true }), 4);
+});
