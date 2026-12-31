@@ -203,6 +203,13 @@ export function mount() {
   }
   if (clockEl) {
     clockIntervalId = setInterval(() => {
+      // Pages have no unmount hook; stop the timer once this node has been
+      // replaced by a navigation instead of writing to a detached node.
+      if (!clockEl.isConnected) {
+        clearInterval(clockIntervalId);
+        clockIntervalId = null;
+        return;
+      }
       clockEl.textContent = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
     }, 30000);
   }

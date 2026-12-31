@@ -7,6 +7,7 @@ globalThis.window = { location: { hash: '' }, dispatchEvent() {} };
 globalThis.Event = class Event { constructor(type) { this.type = type; } };
 
 const { store } = await import('./store.js');
+const { handleSyncMessage } = await import('./lib/store-realtime.js');
 
 const worked = (id, date, remarks = '') => ({
   id,
@@ -29,6 +30,93 @@ function reset(entries = [], holidays = []) {
   store.undoStack = [];
   store._applyServerState(entries, holidays, null, ['entries', 'holidays']);
 }
+
+test('an identical delta does not bump versions or notify', () => {
+  reset(
+    [worked('a', '2026-02-04'), worked('b', '2026-02-05')],
+    [{ date: '2026-02-06', name: 'Holiday', type: 'holiday' }],
+  );
+  let notifications = 0;
+  const unsubscribe = store.subscribe(() => { notifications += 1; });
+  try {
+    const dataVersion = store.dataVersion;
+    store._applyDelta({
+      entries: [worked('a', '2026-02-04')],
+      holidays: [{ date: '2026-02-06', name: 'Holiday', type: 'holiday' }],
+    });
+    assert.equal(store.dataVersion, dataVersion);
+    assert.equal(notifications, 0);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('a config delta matching current state is a no-op', () => {
+  reset();
+  store.state.profile = { ...store.state.profile, name: 'Kenneth' };
+  let notifications = 0;
+  const unsubscribe = store.subscribe(() => { notifications += 1; });
+  try {
+    const dataVersion = store.dataVersion;
+    store._applyDelta({
+      config: {
+        profile: { ...store.state.profile },
+        settings: { ...store.state.settings },
+        theme: store.state.theme,
+        signOffs: { ...store.state.signOffs },
+      },
+    });
+    assert.equal(store.dataVersion, dataVersion);
+    assert.equal(notifications, 0);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('deletes in the same delta remove entries and holidays', () => {
+  reset(
+    [worked('a', '2026-02-04'), worked('b', '2026-02-05')],
+    [{ date: '2026-02-06', name: 'Holiday', type: 'holiday' }],
+  );
+  store._applyDelta({
+    deletedEntries: ['b'],
+    deletedHolidays: ['2026-02-06'],
+  });
+  assert.equal(store.state.entries.length, 1);
+  assert.equal(store.state.holidays.length, 0);
+});
+
+test('sync messages within the coalesce window apply as one delta', async () => {
+  reset();
+  store.userId = 'user-1';
+  store.authToken = 'token';
+  store.isHydrating = false;
+  let notifications = 0;
+  const unsubscribe = store.subscribe(() => { notifications += 1; });
+  try {
+    handleSyncMessage(store, {
+      type: 'update',
+      changes: { entries: [worked('a', '2026-02-04', 'one')] },
+    });
+    handleSyncMessage(store, {
+      type: 'update',
+      changes: { entries: [worked('b', '2026-02-05', 'two')] },
+    });
+    assert.equal(store.state.entries.length, 0, 'not applied synchronously');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(notifications, 1);
+    assert.equal(store.state.entries.length, 2);
+  } finally {
+    unsubscribe();
+    store.userId = null;
+    store.authToken = null;
+    store._pendingDelta = null;
+    if (store._deltaTimer) {
+      clearTimeout(store._deltaTimer);
+      store._deltaTimer = null;
+    }
+  }
+});
 
 test('_applyDelta applies batched entries and holidays without a refetch', () => {
   reset(

@@ -28,6 +28,33 @@ export function scheduleServerRefresh(store, resources = DEFAULT_RESOURCES) {
   return store.syncInFlight;
 }
 
+const DELTA_COALESCE_MS = 50;
+
+function flushPendingDelta(store) {
+  if (store._deltaTimer) {
+    clearTimeout(store._deltaTimer);
+    store._deltaTimer = null;
+  }
+  const merged = store._pendingDelta;
+  store._pendingDelta = null;
+  if (merged && store.userId && store.authToken) store._applyDelta(merged);
+}
+
+function queueDelta(store, changes) {
+  if (!store._pendingDelta) {
+    store._pendingDelta = { entries: [], deletedEntries: [], holidays: [], deletedHolidays: [], config: null };
+  }
+  const pending = store._pendingDelta;
+  if (Array.isArray(changes.entries)) pending.entries.push(...changes.entries);
+  if (Array.isArray(changes.deletedEntries)) pending.deletedEntries.push(...changes.deletedEntries);
+  if (Array.isArray(changes.holidays)) pending.holidays.push(...changes.holidays);
+  if (Array.isArray(changes.deletedHolidays)) pending.deletedHolidays.push(...changes.deletedHolidays);
+  if (changes.config) pending.config = changes.config;
+  if (!store._deltaTimer) {
+    store._deltaTimer = setTimeout(() => flushPendingDelta(store), DELTA_COALESCE_MS);
+  }
+}
+
 export function handleSyncMessage(store, data) {
   if (data?.type !== 'update') return;
   if (store._consumeLocalSyncSkip()) return;
@@ -37,9 +64,12 @@ export function handleSyncMessage(store, data) {
   // Delta payloads apply locally with zero requests. During hydration
   // init may discard state, so fall back to a full refresh there.
   if (data.changes && !store.isHydrating) {
-    store._applyDelta(data.changes);
+    queueDelta(store, data.changes);
     return;
   }
+  // A full refresh supersedes queued deltas; apply them first so the
+  // refresh is the last write, not the stale queued payload.
+  flushPendingDelta(store);
   scheduleServerRefresh(store, resources);
 }
 
@@ -103,4 +133,9 @@ export function startPolling(store) {
 export function stopPolling(store) {
   store._syncAbort?.abort();
   store._syncAbort = null;
+  if (store._deltaTimer) {
+    clearTimeout(store._deltaTimer);
+    store._deltaTimer = null;
+  }
+  store._pendingDelta = null;
 }

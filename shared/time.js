@@ -46,6 +46,8 @@ export function calculateUndertime(timeOut, expected) {
 }
 
 export function calculateEntryHours(entry = {}) {
+  if (!entry || typeof entry !== 'object') return 0;
+  if (entry.isPresent === false) return 0;
   const status = String(entry.status ?? '').trim().toLowerCase();
   if (status && status !== 'present') return 0;
 
